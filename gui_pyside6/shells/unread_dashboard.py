@@ -92,186 +92,117 @@ class UnreadDashboard(DashboardShell):
         self.add_action_button("全部标记已读", self._mark_all_read)
 
     def _build_unread_filters(self):
-        """构建未读看板特有筛选器（抽屉三组：未读维度 / 组织与分类 / 状态）。"""
-        current_layout = self.drawer_layout
+        """构建未读看板特有筛选器（v44.17：迁到 shell 常驻条 + 抽屉分组，和 neg/pos/semi 一致）。
 
-        # 清空内容
-        while current_layout.count():
-            child = current_layout.takeAt(0)
-            w = child.widget()
-            if w is not None:
-                w.deleteLater()
-
-        # ── 第一组：未读维度 ──
-        self.gp_unread = QGroupBox("未读维度")
-        self.gp_unread.setStyleSheet(
-            "QGroupBox { font-size: 12px; font-weight: 650; color: var(--text); "
-            "margin-top: 0px; padding: 10px; border: 1px solid var(--border); "
-            "border-radius: var(--r-md); background: var(--surface); } "
-            "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; }"
-        )
-        unread_layout = QVBoxLayout(self.gp_unread)
-        unread_layout.setSpacing(8)
-
-        # 未读分类 + 已读状态（v44.17：两者合并成一行。原来各占一整行、行尾 addStretch
-        # 全空着，筛选区显松散，与另外四个看板「横向紧凑」排布不一致——用户反馈筛选 UI 不好）
-        cat_row = QHBoxLayout()
-        cat_row.setSpacing(8)
-        cat_row.addWidget(QLabel("未读分类:"))
+        控件创建保留（回调不变），排版从手动 unread_layout.addLayout/QGroupBox 改用
+        DashboardShell.add_filter（常驻条横向紧凑，对齐 neg/pos BAR_FILTERS 6 个）
+        + _drawer_group（抽屉分组卡）。控件创建与排版分离，不再手动 addLayout/addWidget。
+        """
+        # ── 控件创建（保留，回调不变；不手动 addWidget/addLayout 排版）──
+        # 未读分类（未读维度专属，进抽屉 material 组）
         self.combo_cat = QComboBox()
-        self.combo_cat.setFixedWidth(160)
         self.combo_cat.addItems(["全部未读"] + _CAT_NAMES)
         self.combo_cat.setCurrentText("全部未读")
         self.combo_cat.currentTextChanged.connect(self._on_cat_changed)
-        cat_row.addWidget(self.combo_cat)
-        cat_row.addSpacing(24)
-        cat_row.addWidget(QLabel("已读状态:"))
+        # 已读状态（常驻条）
         self.combo_read = QComboBox()
-        self.combo_read.setFixedWidth(120)
         self.combo_read.addItems(["全部", "已读", "未读"])
         self.combo_read.setCurrentText("未读")
         self.combo_read.currentTextChanged.connect(self._on_read_changed)
-        cat_row.addWidget(self.combo_read)
-        cat_row.addStretch()
-        unread_layout.addLayout(cat_row)
-
-        # 关键字搜索
-        kw_row = QHBoxLayout()
-        kw_row.setSpacing(8)
-        kw_row.addWidget(QLabel("关键字搜索(逗号分隔):"))
+        # 关键字（常驻条）
         self.edit_keywords = QLineEdit()
         self.edit_keywords.setPlaceholderText("输入名称/物料编码等关键词")
-        self.edit_keywords.setMinimumWidth(200)
+        self.edit_keywords.setMinimumWidth(160)
+        self.edit_keywords.setMaximumWidth(240)
         self.edit_keywords.textChanged.connect(self._on_keywords_changed)
-        kw_row.addWidget(self.edit_keywords)
-        kw_row.addStretch()
-        unread_layout.addLayout(kw_row)
-
-        current_layout.addWidget(self.gp_unread)
-
-        # ── 第二组：组织与分类 ──
-        self.gp_org_class = QGroupBox("组织与分类")
-        self.gp_org_class.setStyleSheet(
-            "QGroupBox { font-size: 12px; font-weight: 650; color: var(--text); "
-            "margin-top: 12px; padding: 10px; border: 1px solid var(--border); "
-            "border-radius: var(--r-md); background: var(--surface); } "
-            "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; }"
-        )
-        org_class_layout = QHBoxLayout(self.gp_org_class)
-        org_class_layout.setSpacing(12)
-
-        org_class_layout.addWidget(QLabel("车间:"))
-        self.combo_workshop = QComboBox()
-        self.combo_workshop.setFixedWidth(120)
-        self.combo_workshop.addItems(["全部"])
-        self.combo_workshop.currentTextChanged.connect(self._on_workshop_changed)
-        org_class_layout.addWidget(self.combo_workshop)
-
-        org_class_layout.addWidget(QLabel("工厂:"))
-        self.combo_factory = QComboBox()
-        self.combo_factory.setFixedWidth(120)
-        self.combo_factory.addItems(["全部"])
-        self.combo_factory.currentTextChanged.connect(self._on_factory_changed)
-        org_class_layout.addWidget(self.combo_factory)
-
-        org_class_layout.addWidget(QLabel("半成品:"))
-        self.grp_semi_class = QComboBox()
-        self.grp_semi_class.setFixedWidth(120)
-        self.grp_semi_class.addItems(["全部"])
-        self.grp_semi_class.currentTextChanged.connect(self._on_semi_class_changed)
-        org_class_layout.addWidget(self.grp_semi_class)
-
-        org_class_layout.addWidget(QLabel("物料类型:"))
-        self.combo_mtd = QComboBox()
-        self.combo_mtd.setFixedWidth(120)
-        self.combo_mtd.addItems(["全部"])
-        self.combo_mtd.currentTextChanged.connect(self._on_mtd_changed)
-        org_class_layout.addWidget(self.combo_mtd)
-
-        # 归属看板：独立筛选维度（与「未读分类」正交并存）
-        org_class_layout.addWidget(QLabel("归属看板:"))
-        self.combo_board = QComboBox()
-        self.combo_board.setFixedWidth(120)
-        self.combo_board.addItems(["全部", "负损", "正损", "变动提醒", "替代料", "偏差率预警", "隔离区", "半成品"])
-        self.combo_board.setCurrentText("全部")
-        self.combo_board.currentTextChanged.connect(self._on_board_changed)
-        org_class_layout.addWidget(self.combo_board)
-
-        org_class_layout.addStretch()
-        current_layout.addWidget(self.gp_org_class)
-
-        # ── 第三组：状态 ──
-        self.gp_status = QGroupBox("状态")
-        self.gp_status.setStyleSheet(
-            "QGroupBox { font-size: 12px; font-weight: 650; color: var(--text); "
-            "margin-top: 12px; padding: 10px; border: 1px solid var(--border); "
-            "border-radius: var(--r-md); background: var(--surface); } "
-            "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; }"
-        )
-        status_layout = QHBoxLayout(self.gp_status)
-        status_layout.setSpacing(12)
-
-        status_layout.addWidget(QLabel("单位:"))
-        self.grp_unit = QComboBox()
-        self.grp_unit.setFixedWidth(120)
-        self.grp_unit.addItems(["全部"])
-        self.grp_unit.currentTextChanged.connect(self._on_unit_changed)
-        status_layout.addWidget(self.grp_unit)
-
-        status_layout.addWidget(QLabel("隔离区:"))
-        self.grp_quar = QComboBox()
-        self.grp_quar.setFixedWidth(120)
-        self.grp_quar.addItems(["全部", "是", "否"])
-        self.grp_quar.currentTextChanged.connect(self._on_quar_changed)
-        status_layout.addWidget(self.grp_quar)
-
-        status_layout.addWidget(QLabel("备注:"))
-        self.grp_note = QComboBox()
-        self.grp_note.setFixedWidth(120)
-        self.grp_note.addItems(["全部", "有", "无"])
-        self.grp_note.currentTextChanged.connect(self._on_note_changed)
-        status_layout.addWidget(self.grp_note)
-
-        status_layout.addStretch()
-        current_layout.addWidget(self.gp_status)
-
-        # ── 第四组：数值范围（净偏差数量 min~max）──
-        self.gp_net_dev_qty = QGroupBox("净偏差数量范围")
-        self.gp_net_dev_qty.setStyleSheet(
-            "QGroupBox { font-size: 12px; font-weight: 650; color: var(--text); "
-            "margin-top: 12px; padding: 10px; border: 1px solid var(--border); "
-            "border-radius: var(--r-md); background: var(--surface); } "
-            "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; }"
-        )
-        ndq_layout = QHBoxLayout(self.gp_net_dev_qty)
-        ndq_layout.setSpacing(8)
-
-        ndq_layout.addWidget(QLabel("净偏差数量:"))
+        self.edit_keywords.returnPressed.connect(self._apply_filter)
+        # 净偏差数量（min~max，QWidget 容器装，像 neg/pos _net_dev_qty_container，进常驻条）
         self._net_dev_qty_min = QDoubleSpinBox()
-        self._net_dev_qty_min.setFixedWidth(140)
+        self._net_dev_qty_min.setFixedWidth(90)
         self._net_dev_qty_min.setRange(-1e9, 1e9)
         self._net_dev_qty_min.setDecimals(2)
         self._net_dev_qty_min.setSpecialValueText("不限")
         self._net_dev_qty_min.setValue(-1e9)
         self._net_dev_qty_min.valueChanged.connect(self._apply_filter)
-        ndq_layout.addWidget(self._net_dev_qty_min)
-
-        ndq_layout.addWidget(QLabel("~"))
         self._net_dev_qty_max = QDoubleSpinBox()
-        self._net_dev_qty_max.setFixedWidth(140)
+        self._net_dev_qty_max.setFixedWidth(90)
         self._net_dev_qty_max.setRange(-1e9, 1e9)
         self._net_dev_qty_max.setDecimals(2)
         self._net_dev_qty_max.setSpecialValueText("不限")
         self._net_dev_qty_max.setValue(1e9)
         self._net_dev_qty_max.valueChanged.connect(self._apply_filter)
-        ndq_layout.addWidget(self._net_dev_qty_max)
+        _ndq_layout = QHBoxLayout()
+        _ndq_layout.setContentsMargins(0, 0, 0, 0)
+        _ndq_layout.setSpacing(4)
+        _ndq_layout.addWidget(QLabel("净偏差:"))
+        _ndq_layout.addWidget(self._net_dev_qty_min)
+        _ndq_layout.addWidget(QLabel("~"))
+        _ndq_layout.addWidget(self._net_dev_qty_max)
+        self._net_dev_qty_container = QWidget()
+        self._net_dev_qty_container.setLayout(_ndq_layout)
+        # 组织与分类（常驻条）
+        self.combo_workshop = QComboBox()
+        self.combo_workshop.addItems(["全部"])
+        self.combo_workshop.currentTextChanged.connect(self._on_workshop_changed)
+        self.combo_factory = QComboBox()
+        self.combo_factory.addItems(["全部"])
+        self.combo_factory.currentTextChanged.connect(self._on_factory_changed)
+        self.grp_semi_class = QComboBox()
+        self.grp_semi_class.addItems(["全部"])
+        self.grp_semi_class.currentTextChanged.connect(self._on_semi_class_changed)
+        self.combo_mtd = QComboBox()
+        self.combo_mtd.addItems(["全部"])
+        self.combo_mtd.currentTextChanged.connect(self._on_mtd_changed)
+        self.combo_board = QComboBox()
+        self.combo_board.addItems(["全部", "负损", "正损", "变动提醒", "替代料", "偏差率预警", "隔离区", "半成品"])
+        self.combo_board.setCurrentText("全部")
+        self.combo_board.currentTextChanged.connect(self._on_board_changed)
+        # 状态（抽屉 org 组）
+        self.grp_unit = QComboBox()
+        self.grp_unit.addItems(["全部"])
+        self.grp_unit.currentTextChanged.connect(self._on_unit_changed)
+        self.grp_quar = QComboBox()
+        self.grp_quar.addItems(["全部", "是", "否"])
+        self.grp_quar.currentTextChanged.connect(self._on_quar_changed)
+        self.grp_note = QComboBox()
+        self.grp_note.addItems(["全部", "有", "无"])
+        self.grp_note.currentTextChanged.connect(self._on_note_changed)
 
-        ndq_layout.addStretch()
-        # v43.404→v44.17：不再作为第四组独立卡片，插到第一组「未读维度」里
-        # 「未读分类+已读状态」合并行之后（unread_layout 顺序：cat_row=0, kw_row=1…），
-        # 与另外四个看板「已读后面就是净偏差数量」的排布一致。
-        # 对象在 cat_row 之后才创建，故用 insertWidget 插到 index=1（kw_row 前）。
-        unread_layout.insertWidget(1, self.gp_net_dev_qty)
+        # ── 归位：常驻条（add_filter，横向紧凑，对齐 neg/pos BAR_FILTERS 6 个）──
+        self.add_filter("keywords", "关键字", self.edit_keywords)
+        self.add_filter("unit", "单位", self.grp_unit)
+        self.add_filter("workshop", "车间", self.combo_workshop)
+        self.add_filter("factory", "工厂", self.combo_factory)
+        self.add_filter("read", "已读状态", self.combo_read)
+        self.add_filter("net_dev_qty", "净偏差数量", self._net_dev_qty_container)
+
+        # ── 抽屉分组（_drawer_group，分组顺序 material → org）──
+        # material 组：未读分类 + 物料类型 + 半成品（未读分类归 material，用户确认）
+        _mbox, _mgrid = self._drawer_group("material")
+        _mgrid.addWidget(QLabel("未读分类:"), 0, 0)
+        _mgrid.addWidget(self.combo_cat, 0, 1)
+        _mgrid.addWidget(QLabel("物料类型:"), 1, 0)
+        _mgrid.addWidget(self.combo_mtd, 1, 1)
+        _mgrid.addWidget(QLabel("半成品:"), 2, 0)
+        _mgrid.addWidget(self.grp_semi_class, 2, 1)
+        # org 组：隔离区 + 备注 + 归属看板
+        _obox, _ogrid = self._drawer_group("org")
+        _ogrid.addWidget(QLabel("隔离区:"), 0, 0)
+        _ogrid.addWidget(self.grp_quar, 0, 1)
+        _ogrid.addWidget(QLabel("备注:"), 1, 0)
+        _ogrid.addWidget(self.grp_note, 1, 1)
+        _ogrid.addWidget(QLabel("归属看板:"), 2, 0)
+        _ogrid.addWidget(self.combo_board, 2, 1)
+
+        # （v44.17：原「组织与分类」「状态」「净偏差数量范围」三组 QGroupBox 手动排版已删除，
+        #  控件创建与 add_filter/_drawer_group 归位见方法开头；分组顺序 material → org。）
+
+        # （v44.17：原「状态」「净偏差数量范围」组的手动 QGroupBox 排版已删除，
+        #  grp_unit/grp_quar/grp_note/净偏差数量 控件创建与 add_filter 归位见方法开头。）
+
+        # （v44.17：原「净偏差数量范围」QGroupBox 及其 insertWidget 已删除；
+        #  _net_dev_qty_min/max 改装进 _net_dev_qty_container，经 add_filter 进常驻条，
+        #  见方法开头的控件创建与 add_filter 归位。）
 
     # ── 筛选控件回调 ──
     def _on_cat_changed(self, text):
@@ -503,7 +434,6 @@ class UnreadDashboard(DashboardShell):
         if self._semi_class_col:
             unique_vals = sorted(v for v in df["半成品重分类"].dropna().astype(str).str.strip().unique() if v)
         self._build_semi_checkboxes(unique_vals)
-        self.gp_unread.setVisible(True)
 
         # 已读筛选
         self._read_col = "_read" if "_read" in df.columns else None
