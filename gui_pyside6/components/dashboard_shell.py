@@ -250,7 +250,15 @@ class DashboardShell(QWidget):
         return widget
 
     def _drawer_group(self, group):
-        """取（或建）抽屉分组卡。分组顺序恒为 物料 → 数值 → 组织与状态。"""
+        """取（或建）抽屉分组卡。分组顺序恒为 物料 → 数值 → 组织与状态。
+
+        v44.17：_drawer_groups/_drawer_rows 此前从未初始化——neg/pos/semi 的
+        DRAWER_FILTERS 为空、从不调用本方法，故该缺失未暴露；未读看板迁筛选后
+        首次调用即 AttributeError。加懒初始化兜底，任何看板调用都安全。
+        """
+        if not hasattr(self, "_drawer_groups"):
+            self._drawer_groups = {}
+            self._drawer_rows = {}
         if group in self._drawer_groups:
             return self._drawer_groups[group]
         box = QGroupBox(self._GROUP_TITLES[group])
