@@ -27,8 +27,11 @@ VERSION_HISTORY = [
                 "3) 弹窗顶部 tip 提示语补一句：\"旧值列显示(无旧值)表示该记录无\n"
                 "基线快照或为首次录入，属数据缺失而非故障\"。\n"
                 "数据源 get_audit_changes 的 old_value=None 语义不动，不污染\n"
-                "排序/标记已读等下游逻辑。验证：py_compile + pyflakes 通过 +\n"
-                "offscreen GUI 冒烟 25 项通过。"
+                "排序/标记已读等下游逻辑。\n"
+                "【连带清理】unread_dashboard.py 移除 e2bb73b 筛选迁移遗留的未用导入\n"
+                "QGroupBox/QVBoxLayout（gate 动态基线拦截项，属 v44.17 同窗技术修复）。\n"
+                "验证：py_compile + pyflakes 通过 + offscreen GUI 冒烟 25 项通过 +\n"
+                "全量 pytest 912 passed。"
             ),
         },
         {

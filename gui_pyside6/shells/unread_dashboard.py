@@ -11,7 +11,7 @@
 import re
 import pandas as pd
 from PySide6.QtWidgets import (
-    QWidget, QLineEdit, QGroupBox, QLabel, QVBoxLayout, QHBoxLayout, QComboBox,
+    QWidget, QLineEdit, QLabel, QHBoxLayout, QComboBox,
     QDoubleSpinBox, QMessageBox
 )
 from PySide6.QtCore import Qt

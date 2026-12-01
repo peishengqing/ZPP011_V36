@@ -14,7 +14,8 @@
   2. 导出 xlsx：旧值为 `None` → 写 `(无旧值)`，与弹窗同口径。
   3. 弹窗顶部提示语补一句：「旧值列显示"(无旧值)"表示该记录无基线快照或为首次录入，属数据缺失而非故障」。
 - **数据源不动**：`get_audit_changes` 的 `old_value=None` 语义保持原样，排序 / 标记已读等下游逻辑不受影响。
-- 验证：py_compile + pyflakes 通过 + offscreen GUI 冒烟 25 项通过。
+- **连带清理**：`shells/unread_dashboard.py` 移除 e2bb73b 筛选迁移遗留的未用导入 `QGroupBox`/`QVBoxLayout`（gate 动态基线拦截项）。
+- 验证：py_compile + pyflakes 通过 + offscreen GUI 冒烟 25 项通过 + 全量 pytest 912 passed。
 
 ---
 
