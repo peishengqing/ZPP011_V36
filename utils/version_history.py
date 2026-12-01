@@ -14,6 +14,20 @@ AUTHOR = "裴盛清"
 # 版本列表：最新版本在索引 0
 VERSION_HISTORY = [
         {
+            "version": "v44.19",
+            "date": "2026-12-01",
+            "features": (
+                "完整订单弹窗横幅目标物料显示「名称（编码）」。\n"
+                "【改动】1) FullOrderDialog.__init__ 新增 target_name 参数，"
+                "有名称时横幅显示「白砂糖（60000001）」式样，无名称回落纯编码；"
+                "判定口径不变，仍按物料编码匹配。\n"
+                "2) main_window._show_full_order 取物料名称（候选兜底"
+                "物料名称/物料描述/物料）传入弹窗。\n"
+                "验证：test_full_order_dialog 8 例（新增横幅名称断言）+ "
+                "offscreen GUI 冒烟 25 项通过。"
+            ),
+        },
+        {
             "version": "v44.18",
             "date": "2026-12-01",
             "features": (

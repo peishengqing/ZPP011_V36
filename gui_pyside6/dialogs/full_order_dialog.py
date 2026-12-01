@@ -54,19 +54,29 @@ def _fmt(v):
 class FullOrderDialog(QDialog):
     """完整订单视图：该流程订单下全部物料行 + 右键行高亮 + 在清单判定。"""
 
-    def __init__(self, order_key, target_material, df, parent=None):
+    def __init__(self, order_key, target_material, df, target_name="", parent=None):
         """
         order_key: 流程订单号（str）。
         target_material: 右键行物料标识（物料编码，用于高亮与在清单判定）。
+        target_name: 右键行物料名称（仅横幅展示用，有值时显示「名称（编码）」；
+                     判定口径不变，仍按物料编码匹配）。
         df: 主表全量 DataFrame（source_model）。
         """
         super().__init__(parent)
         self._df = df
         self._target = str(target_material or "").strip()
+        self._target_name = str(target_name or "").strip()
         dialog_chrome.apply(self, dialog_chrome.TIER_LARGE, "完整订单", str(order_key))
         self._build(str(order_key))
 
     # ---------------------------------------------------------- #
+    @property
+    def _target_disp(self):
+        """横幅目标物料展示：有名称时「名称（编码）」，否则纯编码。"""
+        if self._target_name and self._target:
+            return f"{self._target_name}（{self._target}）"
+        return self._target_name or self._target
+
     def _order_rows(self, order_key):
         """按「流程订单」列过滤同订单全部行；列缺失时回退 data_id 4 段式。"""
         df = self._df
@@ -101,7 +111,7 @@ class FullOrderDialog(QDialog):
                        if (self._target and code_col) else [])
         if self._target and code_col and not target_rows:
             # 目标物料行确实不在本订单物料里（右键来源异常或主表无物料编码列）
-            banner_text = (f"ℹ️ 物料「{self._target}」未在本订单清单中"
+            banner_text = (f"ℹ️ 物料「{self._target_disp}」未在本订单清单中"
                            f"（共 {len(rows)} 个组件）—— 该订单本来不用投此料")
             b_bg, b_fg = "rgba(52,152,219,.12)", "rgb(41,128,185)"
         elif self._target and code_col:
@@ -112,7 +122,7 @@ class FullOrderDialog(QDialog):
             except (TypeError, ValueError):
                 has_std = False
             verdict = "定额 > 0，无耗用即漏投嫌疑" if has_std else "定额 = 0，属于不用投"
-            banner_text = (f"✅ 物料「{self._target}」在本订单清单中"
+            banner_text = (f"✅ 物料「{self._target_disp}」在本订单清单中"
                            f"（共 {len(rows)} 个组件）—— {verdict}")
             b_bg, b_fg = ("rgba(46,204,113,.12)", "rgb(39,174,96)") if has_std \
                 else ("rgba(52,152,219,.12)", "rgb(41,128,185)")

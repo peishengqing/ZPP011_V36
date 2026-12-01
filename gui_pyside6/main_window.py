@@ -3561,6 +3561,8 @@ class MainWindow(QMainWindow):
             parts = did.split('|')
             order_key = parts[2] if len(parts) == 4 else ''
         mat_code = str(row_data.get('物料编码', '') or row_data.get('物料号', '') or '').strip()
+        mat_name = str(row_data.get('物料名称', '') or row_data.get('物料描述', '')
+                       or row_data.get('物料', '') or '').strip()
         if not order_key:
             from PySide6.QtWidgets import QMessageBox
             QMessageBox.information(self, "完整订单", "当前行没有流程订单号，无法定位完整订单。")
@@ -3569,7 +3571,7 @@ class MainWindow(QMainWindow):
         if df is None:
             df = getattr(self.view_model, 'df', None)
         from gui_pyside6.dialogs.full_order_dialog import FullOrderDialog
-        dlg = FullOrderDialog(order_key, mat_code, df, parent=self)
+        dlg = FullOrderDialog(order_key, mat_code, df, target_name=mat_name, parent=self)
         dlg.exec()
 
     def _show_audit_summary(self):

@@ -56,6 +56,17 @@ def test_not_in_order_shows_absent(qapp):
     assert '未在本订单清单中' in dlg._banner.text()
 
 
+def test_target_name_shown_in_banner(qapp):
+    """v44.19：传入 target_name 时横幅显示「名称（编码）」，判定口径不变。"""
+    df = _make_df()
+    dlg = FullOrderDialog('PO-001', 'MAT-B', df, target_name='糖')
+    assert '糖（MAT-B）' in dlg._banner.text()
+    assert '漏投嫌疑' in dlg._banner.text()
+    # 无名称时回落纯编码
+    dlg2 = FullOrderDialog('PO-001', 'MAT-A', df, target_name='')
+    assert '「MAT-A」' in dlg2._banner.text()
+
+
 def test_unknown_order_shows_missing(qapp):
     df = _make_df()
     dlg = FullOrderDialog('PO-999', 'MAT-A', df, parent=None)
