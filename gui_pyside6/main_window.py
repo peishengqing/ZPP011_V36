@@ -714,7 +714,7 @@ class MainWindow(QMainWindow):
             layout.addLayout(tool_bar)
 
             extra = f"（仅显示前 {display_len} 条，共 {count} 条；导出按钮可导出全部）" if count > display_len else ""
-            tip = QLabel(f"发现 {count} 条已审核记录的实际数量/备注原因/产量/净偏差数量发生变动，已强制设为'未读'。\n（表格可排序/筛选/搜索，右键复制单元格或整行，双击定位到主表对应行）{extra}")
+            tip = QLabel(f"发现 {count} 条已审核记录的实际数量/备注原因/产量/净偏差数量发生变动，已强制设为'未读'。\n（表格可排序/筛选/搜索，右键复制单元格或整行，双击定位到主表对应行；旧值列显示\"(无旧值)\"表示该记录无基线快照或为首次录入，属数据缺失而非故障）{extra}")
             tip.setWordWrap(True)
             layout.addWidget(tip)
 
@@ -765,6 +765,9 @@ class MainWindow(QMainWindow):
                     wk = c.get('workshop', '') or ''
                     old_v = c.get('old_value', '')
                     new_v = c.get('new_value', '')
+                    # v44.17：旧值缺失（该记录无基线快照 / 首次录入）显示占位符，
+                    # 与"程序没取到值"的故障区分开；新值缺失保持空。
+                    old_disp = '(无旧值)' if old_v is None else str(old_v)
                     it0 = QTableWidgetItem(date)
                     it0.setData(Qt.UserRole, i)  # 存 remaining 索引
                     table.setItem(i, 0, it0)
@@ -774,7 +777,7 @@ class MainWindow(QMainWindow):
                     table.setItem(i, 4, QTableWidgetItem(str(c.get('material_name', '') or '')))
                     table.setItem(i, 5, QTableWidgetItem(str(c.get('field', ''))))
                     # v44.14：4 个数值列用 _NumericSortItem，排序按数值而非字符串字典序
-                    table.setItem(i, 6, _NumericSortItem('' if old_v is None else str(old_v)))
+                    table.setItem(i, 6, _NumericSortItem(old_disp))
                     table.setItem(i, 7, _NumericSortItem('' if new_v is None else str(new_v)))
                     # v43.380：净偏差数量 修改前(基线)/修改后(当前)，无论哪个字段变动都附上
                     net_old = c.get('net_old', None)
@@ -959,7 +962,8 @@ class MainWindow(QMainWindow):
                             '物料编码': mat,
                             '物料名称': c.get('material_name', '') or '',
                             '变更字段': c.get('field', ''),
-                            '旧值': '' if c.get('old_value') is None else c.get('old_value'),
+                            # v44.17：旧值缺失写"(无旧值)"占位（无基线/首次录入），与弹窗占位符口径一致
+                            '旧值': '(无旧值)' if c.get('old_value') is None else c.get('old_value'),
                             '新值': '' if c.get('new_value') is None else c.get('new_value'),
                             '净偏差数量(前)': '' if c.get('net_old') is None else c.get('net_old'),
                             '净偏差数量(后)': '' if c.get('net_new') is None else c.get('net_new'),

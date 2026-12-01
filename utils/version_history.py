@@ -14,6 +14,24 @@ AUTHOR = "裴盛清"
 # 版本列表：最新版本在索引 0
 VERSION_HISTORY = [
         {
+            "version": "v44.17",
+            "date": "2026-12-01",
+            "features": (
+                "变动提醒「旧值缺失」占位符 + 提示语，区分数据缺失与程序故障。\n"
+                "背景：净偏差基线（snapshot_net_qty）v43.380 才引入，本机历史\n"
+                "80% 已读记录无基线；无基线/首次录入的行走兜底分支 old_value=None，\n"
+                "弹窗与导出显示空白，容易被误读为程序没取到值。\n"
+                "【改动】仅显示层三处（main_window._show_audit_changes_dialog）：\n"
+                "1) 弹窗填表旧值 None → 显示\"(无旧值)\"占位（新值保持空）；\n"
+                "2) 导出 xlsx 旧值 None → 写\"(无旧值)\"，与弹窗同口径；\n"
+                "3) 弹窗顶部 tip 提示语补一句：\"旧值列显示(无旧值)表示该记录无\n"
+                "基线快照或为首次录入，属数据缺失而非故障\"。\n"
+                "数据源 get_audit_changes 的 old_value=None 语义不动，不污染\n"
+                "排序/标记已读等下游逻辑。验证：py_compile + pyflakes 通过 +\n"
+                "offscreen GUI 冒烟 25 项通过。"
+            ),
+        },
+        {
             "version": "v44.16",
             "date": "2026-11-28",
             "features": (

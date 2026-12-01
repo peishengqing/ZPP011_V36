@@ -4,6 +4,31 @@
 
 ---
 
+## v44.17 — 变动提醒「旧值缺失」占位符（数据缺失 ≠ 故障）
+
+**发布日期：2026-12-01**
+
+- **背景**：净偏差基线（`snapshot_net_qty`）v43.380 才引入，本机 `audit.db` 中约 80% 历史已读记录无基线。无基线 / 首次录入的行走兜底分支 `old_value=None`，弹窗与导出显示空白，易被误读为程序故障。
+- **改动（仅显示层，`main_window._show_audit_changes_dialog`）**：
+  1. 弹窗填表：旧值为 `None` → 显示 `(无旧值)` 占位（新值保持空）。
+  2. 导出 xlsx：旧值为 `None` → 写 `(无旧值)`，与弹窗同口径。
+  3. 弹窗顶部提示语补一句：「旧值列显示"(无旧值)"表示该记录无基线快照或为首次录入，属数据缺失而非故障」。
+- **数据源不动**：`get_audit_changes` 的 `old_value=None` 语义保持原样，排序 / 标记已读等下游逻辑不受影响。
+- 验证：py_compile + pyflakes 通过 + offscreen GUI 冒烟 25 项通过。
+
+---
+
+## v44.16 — 看板「列顺序设置」对话框 + 两处 UI 体验修复
+
+**发布日期：2026-11-28**
+
+- **列顺序设置（方案 B）**：针对「列多时拖表头不准」，新增 `dialogs/column_order_dialog.py`（全部列 + 上移/下移/置顶/置底 + 恢复默认，确定后持久化）。看板侧 neg/pos 走 `BaseBoardContent`、semi 走 `SemiContent`，各挂「列顺序」按钮 + `board_layouts.json` 读-改-写；主表走 `column_controller._open_column_order_dialog`（复用既有 `__order__` 落盘，与隐藏/显示列对话框互不冲突）。
+- **任务栏堆积修复**：回收看板 QDialog 的最小化按钮（v43.336 曾给 26 个顶层弹窗统一加 `WindowMinMaxButtonsHint`，Windows 上带最小化按钮的顶层窗口各占一个任务栏按钮；看板非模态多开导致任务栏被「ZPP011」刷屏）。`_present_board` 现只保留最大化。
+- **筛选日志降噪**：`_on_filter_panel_changed` 加 `_last_filter_log` 去重，只在筛选条件真正变化时打 debug。
+- 验证：列控制器 6 例、看板回归 75 例、弹窗门禁 69 例全绿 + offscreen GUI 冒烟 25 项通过。
+
+---
+
 ## v44.15 — 看板架构去重 + 死代码清理（技术债专项）
 
 **发布日期：2026-11-28**
