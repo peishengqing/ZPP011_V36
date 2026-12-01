@@ -2914,6 +2914,9 @@ class MainWindow(QMainWindow):
         tl_action.triggered.connect(
             lambda: self._show_deviation_timeline(row_data.get('data_id', ''))
         )
+        # 完整订单（v44.18）：订单无耗用时区分漏投/不用投（全组件口径，纯查看）
+        full_order_action = add_icon_action(menu, "📜 查看完整订单")
+        full_order_action.triggered.connect(lambda: self._show_full_order(row_data))
         menu.addSeparator()
         add_sel_action = add_icon_action(menu, "➕ 添加为替代料配对（选中2行）")
         add_sel_action.triggered.connect(lambda: self._add_alt_pair_from_selection())
@@ -3543,6 +3546,30 @@ class MainWindow(QMainWindow):
             return
         from gui_pyside6.dialogs.deviation_timeline_dialog import DeviationTimelineDialog
         dlg = DeviationTimelineDialog(data_id, parent=self)
+        dlg.exec()
+
+    def _show_full_order(self, row_data):
+        """v44.18：查看完整订单——该流程订单下全部物料行（全组件口径）。
+
+        业务场景：订单某物料无耗用时，分不清"漏投"还是"本来不用投"。
+        SAP 导入是全组件的，按「流程订单」分组即可对照判定，纯查看。
+        """
+        # 流程订单：主表「流程订单」列；缺失时从 data_id 4 段（工厂|日期|流程订单|物料编码）取第 3 段
+        order_key = str(row_data.get('流程订单', '') or '').strip()
+        if not order_key:
+            did = str(row_data.get('data_id', '') or '')
+            parts = did.split('|')
+            order_key = parts[2] if len(parts) == 4 else ''
+        mat_code = str(row_data.get('物料编码', '') or row_data.get('物料号', '') or '').strip()
+        if not order_key:
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.information(self, "完整订单", "当前行没有流程订单号，无法定位完整订单。")
+            return
+        df = self.source_model.getDataFrame() if self.source_model else None
+        if df is None:
+            df = getattr(self.view_model, 'df', None)
+        from gui_pyside6.dialogs.full_order_dialog import FullOrderDialog
+        dlg = FullOrderDialog(order_key, mat_code, df, parent=self)
         dlg.exec()
 
     def _show_audit_summary(self):

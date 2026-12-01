@@ -14,6 +14,28 @@ AUTHOR = "裴盛清"
 # 版本列表：最新版本在索引 0
 VERSION_HISTORY = [
         {
+            "version": "v44.18",
+            "date": "2026-12-01",
+            "features": (
+                "主表右键新增「📜 查看完整订单」（全组件口径，纯查看）。\n"
+                "【业务场景】某订单+物料没有耗用数据时，分不清是「漏投」还是\n"
+                "「本来就不用投」（裴哥 2026-12-01 提出）。SAP 导入的是订单全\n"
+                "组件行，本功能按「流程订单」从主表拉出该订单全部物料行，对照即可。\n"
+                "【改动】1) 新增 dialogs/full_order_dialog.py：FullOrderDialog\n"
+                "（结论横幅 + 物料行表格 + 口径标注；目标物料命中行黄色高亮；\n"
+                "按 流程订单 列分组，缺失时回退 data_id 4 段式取第 3 段；列名走\n"
+                "data_frame_model 同款候选兜底）；横幅判定=目标物料在清单且定额>0\n"
+                "→ 漏投嫌疑（绿）；定额=0 → 不用投（蓝）；不在清单 → 不用投（蓝）。\n"
+                "2) main_window._show_context_menu 查看区加「📜 查看完整订单」条目\n"
+                "+ _show_full_order(row_data) 转发（取 流程订单/物料编码，缺时从\n"
+                "data_id 4 段取第 3/4 段兜底）。\n"
+                "【口径边界】本视图 = 本次 SAP 导入范围内该订单的物料行，导入\n"
+                "范围外的行不显示（弹窗底部有标注）。\n"
+                "验证：py_compile + pyflakes 通过 + 新增 tests/unit/\n"
+                "test_full_order_dialog.py 7 例 + offscreen GUI 冒烟 25 项通过。"
+            ),
+        },
+        {
             "version": "v44.17",
             "date": "2026-12-01",
             "features": (
