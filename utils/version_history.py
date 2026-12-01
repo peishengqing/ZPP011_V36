@@ -14,6 +14,53 @@ AUTHOR = "裴盛清"
 # 版本列表：最新版本在索引 0
 VERSION_HISTORY = [
         {
+            "version": "v44.21",
+            "date": "2026-12-01",
+            "features": (
+                "修复「加替代料后已读记录被翻成未读」的回归 bug。\n"
+                "【报障】完整订单弹窗添加替代料配对（v44.20）后，替代料\n"
+                "行重算净偏差 → restore_read_status 的 v43.380 净偏差基线\n"
+                "比对把「净偏差变了」误判为审核后数据被改动 → _read=0\n"
+                "翻未读 + 进变动提醒。但净偏变化是程序按替代料抵扣算出\n"
+                "的，不是源数据被改，不该翻未读。\n"
+                "【改动】1) read_status_service.restore_read_status 新增\n"
+                "check_net_change 参数（默认 True，导入路径行为完全不变：\n"
+                "源数据重导入后净偏差真变了仍翻未读）；False 时跳过净\n"
+                "偏差变更检测，qty/note/yield 三项检测不动。\n"
+                "2) export_controller.recalculate_net_offset 两个分支\n"
+                "（空配对 / 有配对）改传 check_net_change=False——重算只\n"
+                "改净偏差列，已读保持已读。\n"
+                "【新增回归测试】tests/unit/test_recalc_net_no_unread_flip.py\n"
+                "3 例：默认口径净偏变化仍翻未读（钉死导入路径不变）/\n"
+                "重算路径仅净偏变保持已读零留痕 / 重算路径实际数量真变\n"
+                "仍翻未读（开关不误伤其余检测）。\n"
+                "验证：3 例回归 + 全量门禁 py_compile+pyflakes+pytest+F01\n"
+                "+GUI冒烟 25 项通过。"
+            ),
+        },
+        {
+            "version": "v44.20",
+            "date": "2026-12-01",
+            "features": (
+                "完整订单弹窗：底部新增「➕ 添加为替代料配对（选中2行）」\n"
+                "+ 表格新增「订单类型」列。\n"
+                "【场景】弹窗里对照出同订单的替代料两行（如 10000123 益海金融\n"
+                "专用油脂 ↔ 100000147 欧洲混合植物油脂），直接就地建配对，\n"
+                "不用回主表再选中两行右键；「订单类型」列（ZPFX/ZPxx）\n"
+                "补足订单属性，与翻箱守恒口径对齐。\n"
+                "【改动】1) full_order_dialog 表格改保留 self._table/self._rows，\n"
+                "底部按钮行加「添加为替代料配对」：选中恰好 2 行且物料编码\n"
+                "不同 → 提取 (工厂, 编码, 名称)（工厂/编码/名称候选兜底与主表\n"
+                "右键入口同口径）；已配对（alt_pairs.json 存在同编码对）→\n"
+                "提示已存在不重复写；否则转交 alt_controller.show_add_from_rows\n"
+                "dialog 走既有核对弹窗（交换 A/B + 添加写库），成功 toast 提示。\n"
+                "2) 展示列新增「订单类型」（主表既有列名，行上如实展示）。\n"
+                "3) 测试新增 4 例：候选提取/行数不足/已存在拦截/成功路径。\n"
+                "验证：test_full_order_dialog 12 例 + 全量门禁 py_compile+\n"
+                "pyflakes+pytest+F01+GUI冒烟 25 项通过。"
+            ),
+        },
+        {
             "version": "v44.19",
             "date": "2026-12-01",
             "features": (

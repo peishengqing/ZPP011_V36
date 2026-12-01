@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
 """v44.18 完整订单弹窗单元测试（offscreen）。"""
+import json
 import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import pandas as pd
 
-from PySide6.QtWidgets import QTableWidget
+from PySide6.QtWidgets import QTableWidget, QMessageBox
 
+from gui_pyside6.dialogs import full_order_dialog as fod
 from gui_pyside6.dialogs.full_order_dialog import FullOrderDialog, _fmt, _pick
 
 
@@ -88,3 +90,84 @@ def test_data_id_fallback(qapp):
 def test_empty_df(qapp):
     dlg = FullOrderDialog('PO-100', 'MAT-A', pd.DataFrame(), parent=None)
     assert '未找到' in dlg._banner.text()
+
+
+# ------------------------------------------------------------------ #
+# v44.20：弹窗内「添加为替代料配对」
+# ------------------------------------------------------------------ #
+def _select_rows(dlg, row_idxs):
+    """在弹窗表格选中指定行（SelectRows 行为下等价框选整行）。
+
+    注意：ClearAndSelect 会清掉前一次选择，累积多行须先 clearSelection()
+    再用 Select 标志逐行追加。
+    """
+    from PySide6.QtCore import QItemSelectionModel
+    model = dlg._table.model()
+    selm = dlg._table.selectionModel()
+    selm.clearSelection()
+    flag = QItemSelectionModel.SelectionFlag.Select
+    for i in row_idxs:
+        selm.select(model.index(i, 0), flag)
+
+
+def test_extract_triple(qapp):
+    """三元组提取：工厂中文名归一化 + 编码/名称候选兜底。"""
+    dlg = FullOrderDialog('PO-001', 'MAT-A', _make_df(), parent=None)
+    rec = {"工厂": "云南达利-食品厂", "物料编码": "60000001", "物料描述": "白砂糖"}
+    assert dlg._extract_triple(rec) == ("1101", "60000001", "白砂糖")
+    rec2 = {"factory": "1102", "物料号": "X1", "name": "瓶盖"}
+    assert dlg._extract_triple(rec2) == ("1102", "X1", "瓶盖")
+
+
+def test_add_pair_needs_two_rows(qapp):
+    """选中不足/超过 2 行 → 信息提示，不进入核对弹窗。"""
+    dlg = FullOrderDialog('PO-001', 'MAT-A', _make_df(), parent=None)
+    _select_rows(dlg, [0])
+    msg = {}
+    orig = QMessageBox.information
+    QMessageBox.information = lambda *a, **k: msg.setdefault('called', True)
+    try:
+        dlg._add_alt_pair_from_selection()
+    finally:
+        QMessageBox.information = orig
+    assert msg.get('called'), "选 1 行应提示需选 2 行"
+
+
+def test_add_pair_exists_skipped(qapp, tmp_path, monkeypatch):
+    """两编码已在 alt_pairs.json 配对 → 拦截提示（文案含"无需重复添加"）。"""
+    dlg = FullOrderDialog('PO-001', 'MAT-A', _make_df(), parent=None)
+    cfg = tmp_path / "alt_pairs.json"
+    cfg.write_text(json.dumps([
+        [["1101", "MAT-A", "面粉"], ["1101", "MAT-B", "糖"]],
+    ]), encoding="utf-8")
+    monkeypatch.setattr(fod, "_alt_pairs_path", lambda: str(cfg))
+    _select_rows(dlg, [0, 1])  # MAT-A / MAT-B
+    calls = []
+    monkeypatch.setattr(QMessageBox, "information",
+                        staticmethod(lambda *a, **k: calls.append(a)))
+    dlg._add_alt_pair_from_selection()
+    assert calls, "已配对应拦截"
+    assert "无需重复添加" in calls[0][2]
+
+
+def test_add_pair_success_path(qapp, tmp_path, monkeypatch):
+    """未配对 2 行 → 走 alt_controller 核对弹窗 → 成功后 toast。"""
+    dlg = FullOrderDialog('PO-001', 'MAT-A', _make_df(), parent=None)
+    cfg = tmp_path / "alt_pairs.json"
+    cfg.write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(fod, "_alt_pairs_path", lambda: str(cfg))
+    fake_mw = type("M", (), {"alt_controller": None})()
+    added = {}
+    ctrl = type("C", (), {
+        "show_add_from_rows_dialog": lambda self_, parent, a, b: (
+            added.update(a=a, b=b), True)[1]
+    })()
+    fake_mw.alt_controller = ctrl
+    monkeypatch.setattr(dlg, "parent", lambda: fake_mw)
+    toasts = []
+    monkeypatch.setattr(fod, "toast", lambda msg, level, parent=None: toasts.append(msg))
+    _select_rows(dlg, [0, 1])  # MAT-A / MAT-B
+    dlg._add_alt_pair_from_selection()
+    assert added["a"] == ("", "MAT-A", "面粉")
+    assert added["b"] == ("", "MAT-B", "糖")
+    assert toasts and "MAT-A" in toasts[0] and "MAT-B" in toasts[0]

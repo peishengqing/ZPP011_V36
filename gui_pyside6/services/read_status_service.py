@@ -61,13 +61,21 @@ class ReadStatusService(QObject):
         # 组合成指纹
         return hashlib.md5('|'.join(parts).encode()).hexdigest()[:16]
 
-    def restore_read_status(self, df: pd.DataFrame) -> pd.DataFrame:
+    def restore_read_status(self, df: pd.DataFrame, check_net_change: bool = True) -> pd.DataFrame:
         """恢复已读状态 + 审核后变更检测（增量优化版）
 
         基线策略：
         - 历史记录有 snapshot_qty / snapshot_note / snapshot_yield → 与当前比对；
         - 历史记录无基线（旧记录/基线未初始化）→ 用当前值静默建立基线，不报警；
         - 实际数量 或 备注原因 或 产量 被改动 → 回退未读 + 行红标 + deviation_history 留痕 + 弹变动提醒。
+
+        v44.21：check_net_change（默认 True，导入路径行为不变）
+        - True（默认）：净偏差数量相对基线变化也判定为「改动」→ 翻未读 + 留痕
+          （数据重导入、源表变动场景，必须检测）；
+        - False：跳过净偏差变更检测。用于「替代料重算净偏差」链路
+          （export_controller.recalculate_net_offset）：重算是替代料抵扣的
+          算法输出，不是用户改动数据，不应把已读翻成未读（v44.21 修
+          「完整订单里加替代料后已读替代料翻未读」报障，2026-12-01）。
 
         增量优化：
         - 先计算当前行指纹，只比对指纹变化的行，大幅减少计算量
@@ -177,7 +185,12 @@ class ReadStatusService(QObject):
             note_changed.loc[detailed_indices] = has_full_sub & (sub_note != sub_cur_note)
             yield_changed.loc[detailed_indices] = has_full_sub & sub_cur_yield.notna() & (abs(sub_yield - sub_cur_yield) >= 1e-6)
             # v43.380：净偏差数量基线比对（替代料抵扣变化会导致净偏差数量单独变动）
-            net_changed.loc[detailed_indices] = sub_net.notna() & sub_cur_net.notna() & (abs(sub_net - sub_cur_net) >= 1e-6)
+            # v44.21：重算链路（check_net_change=False）跳过净偏差检测，
+            # 避免「加替代料重算净偏差 → 已读行被翻成未读」
+            if check_net_change:
+                net_changed.loc[detailed_indices] = (
+                    sub_net.notna() & sub_cur_net.notna()
+                    & (abs(sub_net - sub_cur_net) >= 1e-6))
 
         # 合并所有检测结果
         changed = qty_changed | note_changed | yield_changed | net_changed

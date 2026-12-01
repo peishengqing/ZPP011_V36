@@ -565,8 +565,11 @@ class ExportController(QObject):
             # 但本函数读的是 view_model.df——其 _read 副本未被「变动提醒-全设为已读」更新（仍是 0），
             # 若直接 setDataFrame 会把刚标好的已读(_read=1)覆盖回未读，导致变动提醒又翻回未读。
             # 故重算后从 DB 重新派生 _read/_post_audit_changed，让已读状态跨净偏差重算存活。
+            # v44.21：重算只改净偏差列（替代料抵扣的算法输出，非用户改动），
+            # 传 check_net_change=False 跳过净偏差变更检测，已读保持已读。
             if '_read' in df.columns and 'data_id' in df.columns:
-                df = parent.data_service.read_status_service.restore_read_status(df)
+                df = parent.data_service.read_status_service.restore_read_status(
+                    df, check_net_change=False)
             parent._schedule_unread_summary()
             parent.view_model.df = df
             if parent.source_model is not None:
@@ -582,8 +585,11 @@ class ExportController(QObject):
             new_df = apply_net_offset(df, alt_pairs, group_key=["订单日期", "流程订单"])
             # v43.240 修复：与空配对分支同理，重算后从 DB 重新对账已读状态，
             # 避免把「变动提醒-全设为已读」标好的 _read=1 覆盖回 0（清空替代料看板→变动提醒又变未读）。
+            # v44.21：重算只改净偏差列（替代料抵扣的算法输出，非用户改动），
+            # 传 check_net_change=False 跳过净偏差变更检测，已读保持已读。
             if '_read' in new_df.columns and 'data_id' in new_df.columns:
-                new_df = parent.data_service.read_status_service.restore_read_status(new_df)
+                new_df = parent.data_service.read_status_service.restore_read_status(
+                    new_df, check_net_change=False)
             parent._schedule_unread_summary()
             parent.view_model.df = new_df
             if parent.source_model is not None:
