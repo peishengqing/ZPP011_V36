@@ -772,6 +772,10 @@ class DeviationWarningDialog(QDialog):
             if w:
                 # v43.147：先脱离父容器，避免 deleteLater 延迟期间旧控件仍可见
                 w.setParent(None)
+                # v44.22：setParent(None) 立刻让按钮变成独立顶层窗口（带「ZPP011」
+                # 标题、进任务栏），本方法每次数据/筛选变化都重建（最高频泄漏点），
+                # 先 hide() 掐掉可见性再排队销毁，防任务栏堆积（v44.17 同款修法）。
+                w.hide()
                 w.deleteLater()
         self._semi_class_buttons = {}
 

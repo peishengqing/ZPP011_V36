@@ -104,6 +104,9 @@ class _ConditionGroup(QGroupBox):
         if row in self._rows:
             self._rows.remove(row)
             row.setParent(None)
+            # v44.22：setParent(None) 立刻让行控件变成独立顶层窗口（进任务栏），
+            # 先 hide() 再排队销毁，防任务栏堆积（v44.17 同款修法）。
+            row.hide()
             row.deleteLater()
 
     def set_columns(self, columns):

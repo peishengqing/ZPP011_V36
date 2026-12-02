@@ -533,6 +533,11 @@ class AlertDialog(QDialog):
             w = it.widget()
             if w:
                 w.setParent(None)
+                # v44.22：setParent(None) 会立刻让 w 变成独立顶层窗口（带「ZPP011」
+                # 标题、进任务栏），deleteLater 要等下一拍事件循环才销毁，这一拍内
+                # 可见的顶层小窗口就堆进任务栏（v44.17 同款修法，补 alert 两处）。
+                # 先 hide() 掐掉可见性再排队销毁。
+                w.hide()
                 w.deleteLater()
         self._semi_class_checkboxes = {}
 
@@ -676,6 +681,9 @@ class AlertDialog(QDialog):
             if w:
                 # v43.147：必须先脱离父容器，否则 deleteLater 延迟期间旧控件仍可见
                 w.setParent(None)
+                # v44.22：setParent(None) 立刻变成独立顶层窗口（进任务栏），
+                # 先 hide() 再排队销毁，防任务栏堆积（同 v44.17 修法）。
+                w.hide()
                 w.deleteLater()
         self._semi_class_checkboxes = {}
         visible = self._semi_class_visible_options(unique_vals)

@@ -4,6 +4,22 @@
 
 ---
 
+## v44.22 — 修复：任务栏堆满「ZPP011」小窗口（控件泄漏）
+
+**发布日期：2026-12-02**
+
+- **报障**（裴哥 2026-12-02 09:06）：任务栏一排 N 个 160×28 的 ZPP011 小窗口（枚举 PID 实测 12 个可见顶层窗口，类 `Qt663QWindowIcon`，默认标题 "ZPP011"，无 owner）。
+- **根因**：多处筛选控件重建走 `takeAt → setParent(None) → deleteLater`：`setParent(None)` 立刻把旧控件变成独立顶层窗口（进任务栏），`deleteLater` 要等下一拍事件循环才销毁。半成品分类按钮在筛选/数据刷新时高频重建，每批放出一拍可见的顶层小窗口堆满任务栏。v44.17 已修 `filter_panel`/`semi_content` 两处，本次补齐其余 5 处同款写法。
+- **改动**（均在 `setParent(None)` 与 `deleteLater()` 之间插 `hide()`，带 v44.22 注释）：
+  1. `dialogs/alert_dialog.py:535` 半成品筛选复选框重建
+  2. `dialogs/alert_dialog.py:678` 同类重建第二处
+  3. `dialogs/deviation_warning_dialog.py:774` `_build_semi_buttons`（每次数据/筛选变化都重建，最高频）
+  4. `widgets/tag_multi_select.py:362` `_clear_host` 清 chips
+  5. `widgets/rule_preview_widget.py:106` `remove_row`
+- 验证：py_compile + pyflakes + 全量门禁 + GUI 冒烟通过；已堆积的运行时残留重启程序即清掉。
+
+---
+
 ## v44.21 — 修复：加替代料后已读记录被翻成未读（回归 bug）
 
 **发布日期：2026-12-01**

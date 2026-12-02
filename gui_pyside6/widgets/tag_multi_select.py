@@ -360,6 +360,10 @@ class TagMultiSelect(QWidget):
             w = item.widget()
             if w is not None:
                 w.setParent(None)
+                # v44.22：setParent(None) 立刻让 chip 按钮变成独立顶层窗口
+                # （带「ZPP011」标题、进任务栏），deleteLater 延迟销毁的这一拍内
+                # 会堆进任务栏。先 hide() 掐掉可见性再排队销毁（v44.17 同款修法）。
+                w.hide()
                 w.deleteLater()
 
     def _chip(self, text, role, tip, handler):

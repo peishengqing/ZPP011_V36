@@ -14,6 +14,27 @@ AUTHOR = "裴盛清"
 # 版本列表：最新版本在索引 0
 VERSION_HISTORY = [
         {
+            "version": "v44.22",
+            "date": "2026-12-02",
+            "features": (
+                "修复任务栏堆满「ZPP011」160×28 小窗口（控件泄漏）。\n"
+                "【报障】任务栏一排 N 个 ZPP011 小窗口（12/2 09:06 截图）。\n"
+                "【根因】多处筛选控件重建走 takeAt→setParent(None)→\n"
+                "deleteLater：setParent(None) 立刻让旧控件变成独立顶层窗口\n"
+                "（默认标题 ZPP011、进任务栏），deleteLater 要等下一拍事件\n"
+                "循环才销毁——半成品分类按钮在筛选/数据刷新时高频重建，\n"
+                "每批都放出一拍可见的顶层小窗口堆满任务栏。v44.17 已修\n"
+                "filter_panel/semi_content 两处，本次补齐其余 5 处同款：\n"
+                "alert_dialog 半成品筛选复选框重建 ×2（:535/:678）、\n"
+                "deviation_warning_dialog _build_semi_buttons（:774，最高频）、\n"
+                "tag_multi_select _clear_host（:362）、\n"
+                "rule_preview_widget remove_row（:106）。修法同款：\n"
+                "setParent(None) 后先 hide() 掐掉可见性再 deleteLater，\n"
+                "防任务栏堆积且不破坏 v43.147 防残影本意。\n"
+                "验证：py_compile+pyflakes+pytest+GUI冒烟通过。"
+            ),
+        },
+        {
             "version": "v44.21",
             "date": "2026-12-01",
             "features": (
