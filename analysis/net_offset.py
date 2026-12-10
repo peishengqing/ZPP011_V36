@@ -217,6 +217,13 @@ def apply_net_offset(df: pd.DataFrame, alt_pairs: list, enable: bool = True, gro
 
         # 将净偏差写回该组内的所有行（向量化批量写，替代逐行 df.at 热点）
         for root, (net_qty, net_amt) in group_net.items():
+            # 组名后缀（v44.25）：改用「本订单内实际出现的物料码」，不再用并查集根。
+            # 旧写法 root[:8] 会把没在本订单出现的料（如根 10000030）带进组名，
+            # 造成「订单里没有这个料，组名却挂着它」的困惑；present 就是真正成组的料。
+            # 组名只是列值（归组色/预警弹层/自洽检查展示），不参与任何计算，改名数字不变。
+            present_sorted = sorted(
+                m for m in group_members[root] if m in code_to_indices)
+            name_suffix = '_'.join(present_sorted)
             for code in group_members[root]:
                 if code in code_to_indices:
                     idxs = code_to_indices[code]
@@ -224,7 +231,7 @@ def apply_net_offset(df: pd.DataFrame, alt_pairs: list, enable: bool = True, gro
                     df.loc[idxs, '净偏差金额'] = net_amt
                     # _替代料组 依赖每行 order_col，逐行取值（仅一次读取）+ 向量化赋值
                     df.loc[idxs, '_替代料组'] = (
-                        '组_' + df.loc[idxs, order_col].astype(str) + '_' + root[:8]
+                        '组_' + df.loc[idxs, order_col].astype(str) + '_' + name_suffix
                     )
 
     df.drop(columns=['_key'], inplace=True)
