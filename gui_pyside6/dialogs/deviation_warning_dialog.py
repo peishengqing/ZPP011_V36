@@ -35,6 +35,7 @@ from gui_pyside6.utils.locate import locate_row, drill_to_workshop, compute_mom_
 from gui_pyside6.utils.table_sort import enable_click_sort
 from gui_pyside6.widgets.sort_badge_header import SortBadgeHeader
 from gui_pyside6.utils.column_filter import ColumnFilterController
+from gui_pyside6.utils.board_layouts import BoardLayoutManager, open_board_column_order
 from gui_pyside6.utils.board_empty_hint import empty_hint_text, set_empty_hint
 from gui_pyside6.utils.row_number_gutter import enable_row_numbers
 from gui_pyside6.utils.semi_class import (
@@ -59,6 +60,10 @@ def _alert_label():
 
 class DeviationWarningDialog(QDialog):
     """偏差率预警看板对话框 - |偏差率| ≥ 配置阈值的记录，支持标记已读/未读"""
+
+    # v44.26：列顺序长久记忆（与负损/正损/半成品看板同款 board_layouts.json 机制）
+    BOARD_KEY = "dev_warning"
+    BOARD_TITLE = "偏差率预警看板"
 
     def __init__(self, warnings_df, main_window, parent=None):
         super().__init__(parent)
@@ -549,6 +554,13 @@ class DeviationWarningDialog(QDialog):
         self.btn_fullscreen.clicked.connect(self.toggle_fullscreen)
         self._row4.addWidget(self.btn_fullscreen)
 
+        # v44.26：列顺序按钮（与负损/正损/半成品看板同款入口，持久化到 board_layouts.json）
+        self.btn_col_order = QPushButton("☰ 列顺序")
+        self.btn_col_order.setMinimumWidth(80)
+        self.btn_col_order.setToolTip("调整列显示顺序并长久保存（也可以直接拖动表头改变）")
+        self.btn_col_order.clicked.connect(self._open_column_order)
+        self._row4.addWidget(self.btn_col_order)
+
         # v43.397：不进可见布局（同上）
         # self._main_filter_vlayout.addWidget(self._row4_widget)
 
@@ -582,6 +594,11 @@ class DeviationWarningDialog(QDialog):
         except Exception:
             pass
         self.header.sectionClicked.connect(self.col_filter_ctrl.on_header_clicked)
+        # v44.26：拖动表头即时保存列顺序（与 quarantine/unfed 同款落盘 board_layouts.json）；
+        # restore_column_order 内部已 blockSignals，恢复中间态不会反向写盘。
+        self.header.sectionMoved.connect(
+            lambda _li, _o, _n: BoardLayoutManager.save_board_order(
+                self.BOARD_KEY, BoardLayoutManager.current_column_order(self.table_view)))
         enable_row_numbers(self.table_view)
         self.table_view.verticalHeader().setDefaultSectionSize(28)
 
@@ -987,6 +1004,7 @@ class DeviationWarningDialog(QDialog):
             if hasattr(self, "source_model"):
                 self.source_model.setDataFrame(df)
                 self._sort_ctrl.reapply()  # 恢复排序态
+                self._restore_saved_column_order()  # v44.26：setDataFrame 重置表头后恢复用户列顺序
             set_empty_hint(self.table_view, empty_hint_text(0, df, self.filter_mode))
             return
 
@@ -1018,6 +1036,7 @@ class DeviationWarningDialog(QDialog):
         if hasattr(self, "source_model"):
             self.source_model.setDataFrame(filtered)
             self._sort_ctrl.reapply()  # 恢复排序态
+            self._restore_saved_column_order()  # v44.26：setDataFrame 重置表头后恢复用户列顺序
         set_empty_hint(self.table_view,
                        empty_hint_text(len(filtered), df, self.filter_mode))
 
@@ -1277,6 +1296,13 @@ class DeviationWarningDialog(QDialog):
         if 'data_id' in df.columns:
             col_idx = df.columns.get_loc('data_id')
             self.table_view.setColumnHidden(col_idx, True)
+
+        # v44.26：恢复用户自定义列顺序（「列顺序设置」对话框 / 拖动表头保存的顺序，
+        # 落盘 board_layouts.json）。放在 setModel + 藏列之后；restore_column_order
+        # 内部已屏蔽 sectionMoved 信号，不会把恢复中间态反向写盘。
+        # 注意：本函数尾部的 _set_filter → _apply_filter 里 setDataFrame 会把表头
+        # 重置回逻辑序，所以 _apply_filter 每次刷新后也会再调一次 _restore_saved_column_order。
+        self._restore_saved_column_order()
 
         # 探测料别列（物料类型：20开头→包材、30开头→原料）；列缺失则隐藏整组料别按钮
         self._mat_col = next(
@@ -1845,6 +1871,35 @@ class DeviationWarningDialog(QDialog):
 
         self._apply_filter()
         toast(f"⭕ 已批量标记 {count} 条为未读", parent=self)
+
+    def _restore_saved_column_order(self):
+        """v44.26：把 board_layouts.json 里保存的列顺序恢复到当前表头（幂等）。
+
+        任何一次 model.setDataFrame（set_data / _apply_filter）都会把表头视觉序
+        重置回逻辑序，所以每次刷新后都要再恢复一次，用户自定义顺序才「长久」。
+        restore_column_order 内部已 blockSignals，不会把中间态反向写盘。"""
+        try:
+            _saved_order = BoardLayoutManager.load_board_order(self.BOARD_KEY)
+            if _saved_order:
+                BoardLayoutManager.restore_column_order(self.table_view, _saved_order)
+        except Exception:
+            traceback.print_exc()
+
+    def _open_column_order(self):
+        """v44.26：「列顺序」按钮 — 弹列顺序设置对话框，确定后应用并长久保存（与负损/正损/半成品看板同款）。"""
+        model = self.table_view.model()
+        if model is None or model.columnCount() == 0:
+            toast("当前没有数据，无法调整列顺序", parent=self)
+            return
+        # 默认顺序 = 当前逻辑列序（set_data 重排后的顺序），供对话框「恢复默认」用
+        default_order = [
+            str(model.headerData(c, Qt.Horizontal)).replace('\n', '')
+            for c in range(model.columnCount())
+            if model.headerData(c, Qt.Horizontal)
+        ]
+        if open_board_column_order(self, self.table_view, self.BOARD_KEY,
+                                   self.BOARD_TITLE, default_order):
+            toast("列顺序已更新并保存", parent=self)
 
     def toggle_fullscreen(self):
         # 修复（2026-10-01）：改用 showMaximized() 而非 showFullScreen()。
