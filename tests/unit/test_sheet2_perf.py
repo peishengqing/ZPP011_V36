@@ -66,6 +66,41 @@ def test_sheet2_matching_semantics_unchanged(tmp_path):
     assert not (alt_df["订单号"].astype(str) == "1").any()
 
 
+def test_sheet2_worst_case_pairing_performance(tmp_path):
+    """最坏情形（每个订单都含全部 A/B 物料）：反查表版应秒级完成。
+
+    v44.27 前循环体为 O(订单数 × A组 × B数) 次 pandas 布尔过滤，1 万次
+    组合 ≈ 7s+；改反查表后循环体只剩 dict 查找，实测 <0.5s。阈值放宽到
+    2s，只为守住「不回退到逐组合 pandas 过滤」这条底线（旧实现跑不进 2s）。
+    """
+    import time
+
+    n_orders, pairs_n = 100, 10
+    descs = ["物料%03d" % i for i in range(pairs_n * 2)]
+    rows = {"流程订单": [], "组件物料描述": [], "组件物料编码": []}
+    for o in range(n_orders):
+        rows["流程订单"] += [o] * (pairs_n * 2)
+        rows["组件物料描述"] += descs
+        rows["组件物料编码"] += ["C%03d" % i for i in range(pairs_n * 2)]
+    df = pd.DataFrame(rows)
+    df["订单开始日期"] = pd.to_datetime(["2026-09-01"] * len(df))
+    df["车间"] = "一车间"
+    df["组件单位"] = "KG"
+    df["材料偏差"] = 1.0
+    df["偏差率(%)"] = 5.0
+    df["数量-定额"] = 100.0
+    df["偏差金额(含税)"] = 10.0
+    pairs = [(descs[2 * i], descs[2 * i + 1]) for i in range(pairs_n)]
+
+    seq, cb = _cb_log()
+    t0 = time.perf_counter()
+    alt_df, alt_set = build_sheet2(df, pairs, cb)
+    dt = time.perf_counter() - t0
+    assert len(alt_df) == n_orders * pairs_n, "每订单每配对应产 1 行: %d" % len(alt_df)
+    assert seq[-1][2] == 100
+    assert dt < 2.0, "最坏情形应在 2s 内（%.2fs，疑似回退到逐组合 pandas 过滤）" % dt
+
+
 def test_excel_rownum_cache(tmp_path):
     """同一文件第二次分析走行号缓存（openpyxl 不再全表扫），结果一致。"""
     import time

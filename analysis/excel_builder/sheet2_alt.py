@@ -3,6 +3,15 @@
 """
 sheet2_alt.py — Sheet2 替代料明细（v36 抽取，兼容三元组配对）
 返回: (alt_df, alt_order_mat_set)
+
+性能（v44.27，2026-12-11）：匹配主循环由「逐订单 × 逐物料组在订单切片上跑
+3 遍 pandas 过滤」改为「描述/编码反查表 + 逐订单一次线性扫描挂桶」。
+实测 6,716 行 / 1,164 订单 / 74 组配对：19.5s → 0.08s（约 230 倍），
+全量日志 31 次分析该步占总耗时 96%~99%，即单次分析 25~70s → 1s 量级。
+语义不变：三级匹配（精确→描述包含→编码包含）仍取组内第一行（df 行序），
+自配对守卫、1对多、净偏差口径、组号顺序（_target_orders 集合迭代序）全部保持；
+等价性用真实数据新旧实现逐格对比验证，另有 test_sheet2_matching_semantics_unchanged
+钉死三级匹配语义。
 """
 import pandas as pd
 from analysis.debug_util import dprint
@@ -64,34 +73,6 @@ def build_sheet2(df, alt_pairs, report_progress, progress_idx=2):
         except (TypeError, ValueError):
             return x
 
-    # 性能（2026-10-01）：订单级缓存 code 列的 str 形态。
-    # 原 _match_rows 每次第三级匹配都 grp[code_col].astype(str)，同一订单匹配
-    # 多个 B 时重复 astype。按订单切片缓存一次。
-    _code_str_cache = {}
-
-    def _match_rows(grp, desc, _order=None):
-        """三级匹配：精确 → 包含 → 编码，返回匹配的行"""
-        if not desc:
-            return grp.iloc[0:0]
-        # 第一级：精确匹配
-        rows = grp[grp['组件物料描述'] == desc]
-        if len(rows) > 0:
-            return rows
-        # 第二级：包含匹配
-        rows = grp[grp['组件物料描述'].str.contains(desc, na=False, regex=False)]
-        if len(rows) > 0:
-            return rows
-        # 第三级：编码匹配（用缓存的 str 形态，避免重复 astype）
-        if code_col:
-            code_str = _code_str_cache.get(_order)
-            if code_str is None:
-                code_str = grp[code_col].astype(str)
-                _code_str_cache[_order] = code_str
-            rows = grp[code_str.str.contains(desc, na=False, regex=False)]
-            if len(rows) > 0:
-                return rows
-        return grp.iloc[0:0]
-
     # 性能（2026-09-30）：无有效配对时直接返回。旧代码无论有无配对都要跑一遍
     # df.groupby('流程订单') 全量切片 + 逐行建索引（5 万订单 ≈ 35s 空转）。
     if not converted_pairs:
@@ -100,16 +81,50 @@ def build_sheet2(df, alt_pairs, report_progress, progress_idx=2):
 
     group_seq = 0  # 替代料组序号
 
-    # ---- 性能优化：预建索引，避免「逐订单 × 逐配对」全扫描 ----
-    # 原实现复杂度 O(订单数 × 配对数)，在 1 万行 / 1500 订单 / 40 配对下耗时可达数十秒。
-    # 改为：先建「描述/编码 -> 出现过的订单集合」索引，对每个配对仅定位相关订单，
-    # 再仅遍历这些订单做三级匹配（语义与原 _match_rows 完全一致）。
     # 按物料A分组，处理1对多的情况
     a_to_bs = {}
     for mat_a_desc, mat_b_desc in converted_pairs:
         a_to_bs.setdefault(mat_a_desc, []).append(mat_b_desc)
 
+    # ---- 性能（v44.27）：反查表替代「逐订单 × 逐物料组 × 3 遍 pandas 过滤」 ----
+    # 原 v43.233/v43.225 两轮优化只缩小了订单集合（_target_orders），循环体仍是
+    # 「每个订单 × 每个物料组 × 3 次 pandas 布尔过滤」——替代料物料多为常见料，
+    # 目标订单几乎等于全量订单（实测 6,716 行下 291 订单 × 64 组 = 18,624 次组合、
+    # 5.6 万次 pandas 调用 ≈ 24s）。改为三张反查表，把「包含判定」从循环体挪到
+    # 建表阶段，循环体只剩 dict 查找：
+    #   _exact_desc[d] / _sub_desc[d] : 该描述【精确等于/包含】的配对物料（第三级留编码）
+    #   _sub_code[c]                  : 该编码串包含的配对物料
+    # 每订单一次线性扫描，把行号挂到 {物料: (精确行, 包含行, 编码行)} 桶上，
+    # 取行时按 精确→包含→编码 取第一个非空桶的首行——与原 _match_rows 的
+    # 「三级匹配、组内 iloc[0]」逐条语义一致。
+    _sides = set(a_to_bs)
+    for _bs in a_to_bs.values():
+        _sides.update(_bs)
+
+    _exact_desc = {}
+    _sub_desc = {}
+    for _d in set(x for x in df['组件物料描述'].tolist() if isinstance(x, str)):
+        _e = [s for s in _sides if s == _d]
+        if _e:
+            _exact_desc[_d] = _e
+        _q = [s for s in _sides if s != _d and s in _d]
+        if _q:
+            _sub_desc[_d] = _q
+    _sub_code = {}
+    _code_str = None
+    if code_col:
+        # 整列一次 astype(str)，与原逐订单 grp[code_col].astype(str) 逐元素等价。
+        # 注意 pandas 3 起 astype(str) 对 NaN/None 保留缺失值（不再转 'nan' 串），
+        # 反查表只对 str 实例建键；非字符串值查找落空，与原 .str.contains(na=False)
+        # 对缺失值判 False 的行为一致。
+        _code_str = df[code_col].astype(str).tolist()
+        for _c in set(x for x in _code_str if isinstance(x, str)):
+            _q = [s for s in _sides if s in _c]
+            if _q:
+                _sub_code[_c] = _q
+
     # 轻量索引：描述/编码 → 出现过的订单集合（单次向量化扫列，不切 5 万个小 DataFrame）
+    # 用途与 v43.225 相同：只定位「至少有一个配对物料出现」的订单，缩小外层循环。
     desc_to_orders = {}
     _valid = df[['流程订单', '组件物料描述']].dropna()
     for _order, _d in zip(_valid['流程订单'], _valid['组件物料描述'].astype(str)):
@@ -141,49 +156,62 @@ def build_sheet2(df, alt_pairs, report_progress, progress_idx=2):
         for _b in _b_descs:
             _target_orders |= _related_orders(_b)
 
-    # 订单切片只为「目标订单」服务：先 isin 预筛再 groupby，避免 5 万订单全量切片
-    order_groups = {}
-    if _target_orders:
-        _sel = df[df['流程订单'].isin(_target_orders)]
-        for _order, _grp in _sel.groupby('流程订单'):
-            order_groups[_order] = _grp
+    # 逐订单行号表（df 行序 = 原 groupby 切片内的行序，iloc[0] 语义不变）
+    _by_order = {}
+    for _i, _o in enumerate(df['流程订单'].tolist()):
+        _by_order.setdefault(_o, []).append(_i)
+    _desc_arr = df['组件物料描述'].tolist()
 
     for order in _target_orders:
-        grp = order_groups[order]
+        # 一次线性扫描：把该订单内命中配对物料的行挂到 桶[物料] = (精确, 包含, 编码)
+        per = {}
+        for i in _by_order.get(order, ()):
+            d = _desc_arr[i]
+            if isinstance(d, str):  # 与原 == / .str.contains(na=False) 一致：非 str 行永不匹配
+                for s in _exact_desc.get(d, ()):
+                    per.setdefault(s, ([], [], []))[0].append(i)
+                for s in _sub_desc.get(d, ()):
+                    per.setdefault(s, ([], [], []))[1].append(i)
+            if _code_str is not None:
+                for s in _sub_code.get(_code_str[i], ()):
+                    per.setdefault(s, ([], [], []))[2].append(i)
         for mat_a_desc, mat_b_descs in a_to_bs.items():
-            rows_a = _match_rows(grp, mat_a_desc, order)
-            if len(rows_a) == 0:
+            _ea, _sa, _ca = per.get(mat_a_desc, ([], [], []))
+            pos_a = _ea or _sa or _ca  # 三级匹配：精确 → 包含 → 编码
+            if not pos_a:
                 continue
-            a = rows_a.iloc[0]
+            a = df.iloc[pos_a[0]]
 
             # 找到所有匹配的物料B
             b_list = []
             for mat_b_desc in mat_b_descs:
-                rows_b = _match_rows(grp, mat_b_desc, order)
-                if len(rows_b) > 0:
-                    b = rows_b.iloc[0]
-                    # 🔴 自配对守卫（v43.168）：A=B 不成立为替代料，必须丢弃。
-                    # 成因链（实测2026-10-09 数据）：`_match_rows` 三级匹配中第二级是
-                    # 「子串包含」，本为容错（配对表写简称也能匹配上），但当
-                    #   ① 配对表 A/B 名称互为前缀（如「特香包预拌粉」/「特香包预拌粉2号」），
-                    #   ② 且本期数据里A 方物料完全没出现（没投料），
-                    # 则 A 方的「包含匹配」会降级命中到B 方所在行，B 方精确命中的也是同一行，
-                    # 于是产出「物料A== 物料B」的废配对，并被下游 alt_order_mat /
-                    # _is_alt / 备注来源=替代料 全部污染 —— 表现为「负损看板标了替代料，
-                    # 替代料看板却查不到这个物料」。
-                    # 判据用「同一个源行」而非仅比编码：同一行必然既是被包含误命中的 A 方
-                    # 也是 B 方自己。真正的 1 对多（B 方多个不同物料）不受影响。
-                    _a_key = (str(a.get('组件物料编码', a.get('组件物料号', ''))),
-                              str(a['组件物料描述']))
-                    _b_key = (str(b.get('组件物料编码', b.get('组件物料号', ''))),
-                              str(b['组件物料描述']))
-                    if _a_key == _b_key:
-                        dprint(
-                            f"[DEBUG Sheet2] 跳过自配对: 订单 {order} "
-                            f"A={_a_key[1]}({_a_key[0]}) B={_b_key[1]}({_b_key[0]})"
-                        )
-                        continue
-                    b_list.append(b)
+                _eb, _sb, _cb = per.get(mat_b_desc, ([], [], []))
+                pos_b = _eb or _sb or _cb
+                if not pos_b:
+                    continue
+                b = df.iloc[pos_b[0]]
+                # 🔴 自配对守卫（v43.168）：A=B 不成立为替代料，必须丢弃。
+                # 成因链（实测2026-10-09 数据）：三级匹配中第二级是「子串包含」，
+                # 本为容错（配对表写简称也能匹配上），但当
+                #   ① 配对表 A/B 名称互为前缀（如「特香包预拌粉」/「特香包预拌粉2号」），
+                #   ② 且本期数据里A 方物料完全没出现（没投料），
+                # 则 A 方的「包含匹配」会降级命中到B 方所在行，B 方精确命中的也是同一行，
+                # 于是产出「物料A== 物料B」的废配对，并被下游 alt_order_mat /
+                # _is_alt / 备注来源=替代料 全部污染 —— 表现为「负损看板标了替代料，
+                # 替代料看板却查不到这个物料」。
+                # 判据用「同一个源行」而非仅比编码：同一行必然既是被包含误命中的 A 方
+                # 也是 B 方自己。真正的 1 对多（B 方多个不同物料）不受影响。
+                _a_key = (str(a.get('组件物料编码', a.get('组件物料号', ''))),
+                          str(a['组件物料描述']))
+                _b_key = (str(b.get('组件物料编码', b.get('组件物料号', ''))),
+                          str(b['组件物料描述']))
+                if _a_key == _b_key:
+                    dprint(
+                        f"[DEBUG Sheet2] 跳过自配对: 订单 {order} "
+                        f"A={_a_key[1]}({_a_key[0]}) B={_b_key[1]}({_b_key[0]})"
+                    )
+                    continue
+                b_list.append(b)
 
             if not b_list:
                 continue
