@@ -113,7 +113,8 @@ sys.excepthook = global_exception_hook
 
 from PySide6.QtWidgets import QApplication, QStyleFactory
 from PySide6.QtGui import QFont
-from PySide6.QtCore import QCoreApplication, QSettings, QLocale, Qt, QTimer
+from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from gui_pyside6.main_window import MainWindow
 
@@ -141,14 +142,56 @@ def main():
     # app 级别不设全局 QSS：两套主题（light_theme.qss / dark_theme.qss）由
     # MainWindow 按当前主题加载，看板外壳 QSS 由 themes.tokens 现生成。
 
+    # ========== 单实例保护 ==========
+    # 已有实例在跑：把激活请求发过去，让它提到前台，本进程直接退出。
+    # 否则每双击一次就多一个进程、多一扇窗（裴哥实测桌面被几十个窗口铺满）。
+    _lock_name = "ZPP011-single-instance"
+    _sock = QLocalSocket()
+    _sock.connectToServer(_lock_name)
+    if _sock.waitForConnected(300):
+        _sock.write(b"ACTIVATE")
+        _sock.waitForBytesWritten(300)
+        _sock.disconnectFromServer()
+        return 0
+    _server = QLocalServer()
+    QLocalServer.removeServer(_lock_name)   # 上次异常退出可能留下残骸
+    _server.listen(_lock_name)
+    app._single_instance_server = _server  # 保活，避免被回收
+
     win = MainWindow()
-    win.showMaximized()
+    # 最小尺寸：防止窗口被拖成 286px 宽的一条，表格只剩两列常量
+    win.setMinimumSize(1280, 800)
+
+    # ========== 窗口几何持久化 ==========
+    # 记住上次的位置/大小，下次原样恢复；没有记录才走最大化兜底。
+    _settings = QSettings()
+    _saved_geo = _settings.value("main_window/geometry")
+    if _saved_geo:
+        win.restoreGeometry(_saved_geo)
+        win.show()
+        app.aboutToQuit.connect(
+            lambda: _settings.setValue("main_window/geometry", win.saveGeometry()))
+    else:
+        win.showMaximized()
+
+    # 第二个实例发来激活请求：把窗口提到前台（新实例随后自行退出）
+    def _on_new_connection():
+        _c = _server.nextPendingConnection()
+        if _c is not None:
+            _c.waitForReadyRead(300)
+            _c.readAll()
+            _c.disconnectFromServer()
+        if win.isMinimized():
+            win.showNormal()
+        win.raise_()
+        win.activateWindow()
+    _server.newConnection.connect(_on_new_connection)
 
     # 初始界面最大化（v43.288 恢复 v43.26 硬兜底链，v43.286 误砍成单一 QTimer 致潜在回归）：
     # Qt 完成初始布局约 50-150ms 后可能把窗口修正到 sizeHint（如 1833x851）→ 显示为"正常窗口"。
     # 本机 Win10 实测 showMaximized 单独不生效，需 Win32 ShowWindow(SW_RESTORE+SW_MAXIMIZE)+SetWindowPos
     # 多时点硬兜底，绕过 Qt 层所有 resize/setGeometry 覆盖。
-    if sys.platform == 'win32':
+    if sys.platform == 'win32' and not _saved_geo:
         def _force_maximize():
             try:
                 _hwnd = int(win.winId())
@@ -174,7 +217,7 @@ def main():
         QTimer.singleShot(500, _force_maximize)
         QTimer.singleShot(1000, _force_maximize)
         QTimer.singleShot(2000, _force_maximize)
-    else:
+    elif not _saved_geo:
         try:
             QTimer.singleShot(250, win.showMaximized)
         except Exception:
