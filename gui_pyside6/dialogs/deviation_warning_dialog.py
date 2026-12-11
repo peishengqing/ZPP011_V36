@@ -594,6 +594,8 @@ class DeviationWarningDialog(QDialog):
         except Exception:
             pass
         self.header.sectionClicked.connect(self.col_filter_ctrl.on_header_clicked)
+        # v44.26：表头必须可拖动，否则 sectionMoved 永不触发、列序只能靠按钮改（本轮补漏）
+        self.header.setSectionsMovable(True)
         # v44.26：拖动表头即时保存列顺序（与 quarantine/unfed 同款落盘 board_layouts.json）；
         # restore_column_order 内部已 blockSignals，恢复中间态不会反向写盘。
         self.header.sectionMoved.connect(

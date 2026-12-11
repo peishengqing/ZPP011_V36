@@ -22,6 +22,8 @@ from gui_pyside6.utils.table_sort import enable_click_sort
 from core.quarantine_manager import get_quarantined_ids
 from core.read_status import load_read_status
 from gui_pyside6.utils.semi_class import merge_semi_class_values, ensure_semi_class_column
+from gui_pyside6.utils.board_layouts import BoardLayoutManager, open_board_column_order
+from gui_pyside6.widgets.toast import toast
 
 # 4 类未读分类名称（顺序即下拉顺序，与未读概览弹窗一致）
 _CAT_NAMES = ["隔离区", "变动提醒", "替代料", "偏差率预警"]
@@ -29,6 +31,10 @@ _CAT_NAMES = ["隔离区", "变动提醒", "替代料", "偏差率预警"]
 
 class UnreadDashboard(DashboardShell):
     """未读看板 · DashboardShell 完整实现"""
+
+    # v44.26：列顺序长久记忆（与负损/正损/半成品/预警同款 board_layouts.json 机制）
+    BOARD_KEY = "unread"
+    BOARD_TITLE = "未读看板"
 
     def __init__(self, df, main_window, parent=None):
         super().__init__(parent)
@@ -90,6 +96,8 @@ class UnreadDashboard(DashboardShell):
         # 走主窗口既有已读管道（写库快照 + 主表 _read 同步 + 徽标/概览刷新）。
         self.add_action_button("选中标记已读", self._mark_selected_read)
         self.add_action_button("全部标记已读", self._mark_all_read)
+        # v44.26：列顺序按钮（拖表头 / 弹层两种改法共用同一份 board_layouts.json）
+        self.add_action_button("☰ 列顺序", self._open_column_order)
 
     def _build_unread_filters(self):
         """构建未读看板特有筛选器（v44.17：迁到 shell 常驻条 + 抽屉分组，和 neg/pos/semi 一致）。
@@ -385,7 +393,18 @@ class UnreadDashboard(DashboardShell):
             # 模型被筛选替换后由 _apply_filter 调 reapply 恢复排序态）。
             self._sort_ctrl = enable_click_sort(
                 self.table_view, lambda: getattr(self, "source_model", None), skip_cols=())
+            # v44.26：拖动表头即时保存列顺序（同款落盘 board_layouts.json）；
+            # restore_column_order 内部已 blockSignals，恢复中间态不会反向写盘。
+            self.table_view.horizontalHeader().setSectionsMovable(True)   # v44.26：表头可拖动
+            self.table_view.horizontalHeader().sectionMoved.connect(
+                lambda _li, _o, _n: BoardLayoutManager.save_board_order(
+                    self.BOARD_KEY, BoardLayoutManager.current_column_order(self.table_view)))
         self.set_row_count(len(df))
+
+        # v44.26：set_data 收尾先恢复一次已存列顺序（后续 _apply_default_filter →
+        # _apply_filter 里 setDataFrame 会再触发一次恢复，二者幂等不冲突；
+        # 也覆盖 _initializing 期 _apply_filter 提前返回、没走到恢复调用的边界）。
+        self._restore_saved_column_order()
 
         # 设置 KPI
         self._set_kpi()
@@ -584,7 +603,40 @@ class UnreadDashboard(DashboardShell):
             except Exception:
                 import traceback
                 traceback.print_exc()
+        # v44.26：setDataFrame 重置表头视觉序后，再恢复一次用户列顺序
+        self._restore_saved_column_order()
         self._refresh_cascade_combos()
+
+    def _restore_saved_column_order(self):
+        """v44.26：把 board_layouts.json 里保存的列顺序恢复到当前表头（幂等）。
+
+        任何一次 source_model.setDataFrame（set_data / _apply_filter）都会把表头
+        视觉序重置回逻辑序，所以每次刷新后都要再恢复一次，用户自定义顺序才「长久」。
+        restore_column_order 内部已 blockSignals，不会把中间态反向写盘。"""
+        import traceback
+        if self.table_view is None:
+            return
+        try:
+            _saved_order = BoardLayoutManager.load_board_order(self.BOARD_KEY)
+            if _saved_order:
+                BoardLayoutManager.restore_column_order(self.table_view, _saved_order)
+        except Exception:
+            traceback.print_exc()
+
+    def _open_column_order(self):
+        """v44.26：「列顺序」按钮 — 弹列顺序设置对话框，确定后应用并长久保存。"""
+        if self.table_view is None or self.table_view.model() is None:
+            toast("当前没有数据，无法调整列顺序", parent=self)
+            return
+        model = self.table_view.model()
+        default_order = [
+            str(model.headerData(c, Qt.Horizontal)).replace('\n', '')
+            for c in range(model.columnCount())
+            if model.headerData(c, Qt.Horizontal)
+        ]
+        if open_board_column_order(self, self.table_view, self.BOARD_KEY,
+                                   self.BOARD_TITLE, default_order):
+            toast("列顺序已更新并保存", parent=self)
 
     # ── 净偏差数量范围筛选（min~max 双端不限）──
     def _read_net_dev_qty_range(self):

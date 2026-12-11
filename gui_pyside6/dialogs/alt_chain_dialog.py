@@ -9,13 +9,16 @@ import json
 from collections import defaultdict
 
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QTableWidget, QTableWidgetItem, QWidget,
+    QDialog, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem, QWidget,
+    QPushButton,
 )
 from PySide6.QtCore import Qt
 
 from gui_pyside6.utils.table_autofit import install_adaptive, get_adaptive
 from gui_pyside6.utils.board_empty_hint import set_empty_hint
 from gui_pyside6.utils.row_number_gutter import enable_row_numbers
+from gui_pyside6.utils.board_layouts import BoardLayoutManager, open_board_column_order
+from gui_pyside6.widgets.toast import toast
 from gui_pyside6.components import dialog_shell_bridge, message_box
 
 _CFG_PATH = os.path.join(
@@ -45,6 +48,13 @@ class AltChainDialog(QDialog):
     def _build_ui(self):
         self._host = QWidget()
         lay = QVBoxLayout(self._host)
+        # v44.26：工具条 ——「☰ 列顺序」按钮（弹对话框调整后应用+落盘）
+        _bar = QHBoxLayout()
+        _bar.addStretch(1)
+        self.btn_col_order = QPushButton("☰ 列顺序")
+        self.btn_col_order.clicked.connect(self._open_column_order)
+        _bar.addWidget(self.btn_col_order)
+        lay.addLayout(_bar)
         self._tbl = QTableWidget()
         self._tbl.setColumnCount(4)
         self._tbl.setHorizontalHeaderLabels(
@@ -55,6 +65,29 @@ class AltChainDialog(QDialog):
         get_adaptive(self._tbl).schedule_initial()
         # v43.366：行号道与其它看板同款（原先是 Qt 默认那条宽道）
         enable_row_numbers(self._tbl)
+        # v44.26：拖动表头即时落盘（restore_column_order 内部已 blockSignals，
+        # 恢复中间态不会反向写盘）
+        self._tbl.horizontalHeader().setSectionsMovable(True)   # v44.26：表头可拖动
+        self._tbl.horizontalHeader().sectionMoved.connect(
+            lambda _li, _o, _n: BoardLayoutManager.save_board_order(
+                "alt_chain", BoardLayoutManager.current_column_order(self._tbl)))
+
+    def _restore_saved_column_order(self):
+        """v44.26：把保存的列顺序恢复（幂等；QTableWidget 行重建不挪列，
+        每次 _load 后补一次做保险，restore 内部已 blockSignals 不反向写盘）。"""
+        import traceback
+        try:
+            _saved = BoardLayoutManager.load_board_order("alt_chain")
+            if _saved:
+                BoardLayoutManager.restore_column_order(self._tbl, _saved)
+        except Exception:
+            traceback.print_exc()
+
+    def _open_column_order(self):
+        """v44.26：「列顺序」按钮 —— 弹对话框调整后应用到表格并落盘。"""
+        if open_board_column_order(self, self._tbl, "alt_chain",
+                                   "替代料长链看板", None):
+            toast("列顺序已更新并保存", parent=self)
 
     def _load(self):
         if not os.path.exists(_CFG_PATH):
@@ -106,6 +139,8 @@ class AltChainDialog(QDialog):
             self._set_status(
                 "alt_pairs.json 共 %d 组；长链物料（出现>1组）%d 个"
                 % (len(d), len(chains)))
+            # v44.26：行重建不挪列序，但每次刷新后补一次恢复做保险（幂等、内部 blockSignals 不反向写盘）
+            self._restore_saved_column_order()
         except Exception as e:
             message_box.error(
                 self, "读取配对表失败",

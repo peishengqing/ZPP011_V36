@@ -106,6 +106,8 @@ class BaseBoardContent(QWidget):
         self.table_view.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.header = SortBadgeHeader(Qt.Horizontal, self.table_view)
         self.table_view.setHorizontalHeader(self.header)
+        # v44.26：表头可拖动（拖动即落盘 board_layouts.json）
+        self.header.setSectionsMovable(True)
         # v44.17：拖动表头即时保存列顺序（与 quarantine/unfed 同款落盘）；
         # 「列顺序」按钮（对话框）改的顺序也写同一份 board_layouts.json。
         self.header.sectionMoved.connect(

@@ -35,6 +35,8 @@ from analysis.excel_builder.analysis_extra_flip import (
 from gui_pyside6.utils.board_empty_hint import NO_DATA_TEXT, set_empty_hint
 from gui_pyside6.utils.row_number_gutter import enable_row_numbers
 from gui_pyside6.utils.excel_autofit import to_excel_autofit
+from gui_pyside6.utils.board_layouts import BoardLayoutManager, open_board_column_order
+from gui_pyside6.widgets.toast import toast
 from utils.theme_manager import Thm
 
 # 看板统一美化（v43.299 方案C）
@@ -92,6 +94,12 @@ _ALL_HEADERS = ['订单日期', '流程订单', '工厂', '车间', '产品物�
 
 
 from gui_pyside6.components import dialog_chrome
+
+# v44.26：5 张 QTableWidget 的列顺序持久化 key（与 Tab 顺序一一对应：
+# 0 总表 / 1 食品结论 / 2 食品明细 / 3 饮料结论 / 4 饮料明细），落盘 board_layouts.json
+_FLIP_BOARD_KEYS = ["flip_all", "flip_food", "flip_food_detail", "flip_drink", "flip_drink_detail"]
+_FLIP_TITLES = ["翻箱守恒总表", "翻箱守恒·食品结论", "翻箱守恒·食品组件明细",
+                "翻箱守恒·饮料结论", "翻箱守恒·饮料组件明细"]
 
 class FlipCheckDashboardDialog(QDialog):
     """翻箱净含量守恒审核看板：产出>投入的漏记嫌疑单，只读视图。"""
@@ -163,6 +171,12 @@ class FlipCheckDashboardDialog(QDialog):
         self.btn_export.clicked.connect(self._on_export)
         top.addWidget(self.btn_export)
 
+        # v44.26：列顺序按钮 —— 作用于当前页签的表（拖表头也即时落盘，两个入口共写一份配置）
+        self.btn_col_order = QPushButton("☰ 列顺序")
+        self.btn_col_order.setToolTip("调整当前页签表的列显示顺序并长久保存（也可以直接拖动表头改变）")
+        self.btn_col_order.clicked.connect(self._open_column_order)
+        top.addWidget(self.btn_col_order)
+
         layout.addLayout(top)
 
         # 未识别工厂提示（食品/饮料以外的厂不猜、不静默丢，单独留痕）
@@ -199,6 +213,41 @@ class FlipCheckDashboardDialog(QDialog):
         self.tabs.currentChanged.connect(lambda *_: self._refresh_view())
         layout.addWidget(self.tabs, 1)
 
+        # v44.26：5 张表拖动表头即时落盘（按下标对应 key；restore_column_order 内部
+        # 已 blockSignals，恢复中间态不会反向写盘）。
+        for _i, _tv in enumerate((self.all_table, self.food_table,
+                                  self.food_table_detail, self.drink_table,
+                                  self.drink_table_detail)):
+            _key = _FLIP_BOARD_KEYS[_i]
+            _tv.horizontalHeader().sectionMoved.connect(
+                lambda _li, _o, _n, _t=_tv, _k=_key: BoardLayoutManager.save_board_order(
+                    _k, BoardLayoutManager.current_column_order(_t)))
+
+    def _restore_saved_column_order(self):
+        """v44.26：把 5 张表各自保存的列顺序恢复（幂等；QTableWidget 行重建不挪列，
+        每次 _refresh_tables 后补一次做保险，restore 内部已 blockSignals 不反向写盘）。"""
+        import traceback
+        try:
+            for _i, _tv in enumerate((self.all_table, self.food_table,
+                                       self.food_table_detail, self.drink_table,
+                                       self.drink_table_detail)):
+                _saved = BoardLayoutManager.load_board_order(_FLIP_BOARD_KEYS[_i])
+                if _saved:
+                    BoardLayoutManager.restore_column_order(_tv, _saved)
+        except Exception:
+            traceback.print_exc()
+
+    def _open_column_order(self):
+        """v44.26：「列顺序」按钮 —— 作用于当前页签的表（弹对话框调整后应用+落盘）。"""
+        _i = self.tabs.currentIndex()
+        if not 0 <= _i < len(_FLIP_BOARD_KEYS):
+            return
+        _tv = (self.all_table, self.food_table, self.food_table_detail,
+               self.drink_table, self.drink_table_detail)[_i]
+        if open_board_column_order(self, _tv, _FLIP_BOARD_KEYS[_i],
+                                   _FLIP_TITLES[_i], None):
+            toast("列顺序已更新并保存", parent=self)
+
     def _make_table(self, headers, widths):
         t = QTableWidget()
         t.setColumnCount(len(headers))
@@ -210,6 +259,7 @@ class FlipCheckDashboardDialog(QDialog):
         t.setSortingEnabled(True)
         hh = t.horizontalHeader()
         hh.setSectionResizeMode(QHeaderView.Interactive)
+        hh.setSectionsMovable(True)   # v44.26：表头可拖动（拖动即落盘）
         hh.setStretchLastSection(True)
         for j, w in enumerate(widths):
             t.setColumnWidth(j, w)
@@ -490,6 +540,8 @@ class FlipCheckDashboardDialog(QDialog):
                 NO_DATA_TEXT if not total
                 else "没有符合条件的记录（原始 %d 条）\n"
                      "请把上方的「结论 / 车间」切回「全部」。" % len(total)))
+        # v44.26：行重建不挪列序，但每次刷新后补一次恢复做保险（幂等、内部 blockSignals 不反向写盘）
+        self._restore_saved_column_order()
 
     def _active_tables(self, idx):
         """页签 → (表, 筛完的行, 全量行)：0 总表 / 1 食品结论 / 2 食品明细 / 3 饮料结论 / 4 饮料明细。"""

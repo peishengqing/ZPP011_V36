@@ -17,10 +17,18 @@ from PySide6.QtCore import Qt
 from gui_pyside6.utils.table_autofit import install_adaptive, get_adaptive
 from gui_pyside6.utils.board_empty_hint import set_empty_hint
 from gui_pyside6.utils.row_number_gutter import enable_row_numbers
+from gui_pyside6.utils.board_layouts import BoardLayoutManager, open_board_column_order
+from gui_pyside6.widgets.toast import toast
 
 from gui_pyside6.dialogs.material_profile_dialog import normalize_text
 
 _DB_PATH = os.path.join(os.path.expanduser("~"), ".zpp011_audit", "audit.db")
+
+# v44.26：4 张表的列顺序持久化（BoardLayoutManager / board_layouts.json），
+# key 与 install_adaptive 的 key 一致，便于对照。
+_STAB_BOARD_KEYS = ["stab_freq", "stab_note", "stab_day", "stab_score"]
+_STAB_TITLES = ["数据稳定性·反复修改榜", "数据稳定性·归因漂移榜",
+                "数据稳定性·按天趋势", "数据稳定性·评分卡"]
 
 
 def _split_data_id(did):
@@ -74,6 +82,10 @@ class DataStabilityDialog(QDialog):
         self._spin.valueChanged.connect(self._load)
         top.addWidget(self._spin)
         top.addStretch(1)
+        # v44.26：「列顺序」按钮 —— 作用于当前页签的表（弹对话框调整后应用+落盘）
+        self.btn_col_order = QPushButton("☰ 列顺序")
+        self.btn_col_order.clicked.connect(self._open_column_order)
+        top.addWidget(self.btn_col_order)
         lay.addLayout(top)
 
         self._tabs = QTabWidget()
@@ -119,6 +131,46 @@ class DataStabilityDialog(QDialog):
             enable_row_numbers(_t)
         lay.addWidget(self._tabs, 1)
 
+        # v44.26：4 张表拖动表头即时落盘（按下标对应 key；restore_column_order 内部
+        # 已 blockSignals，恢复中间态不会反向写盘）。
+        for _i, _tv in enumerate((self._tbl_freq, self._tbl_note,
+                                  self._tbl_day, self._tbl_score)):
+            _key = _STAB_BOARD_KEYS[_i]
+            _tv.horizontalHeader().setSectionsMovable(True)   # v44.26：表头可拖动
+            _tv.horizontalHeader().sectionMoved.connect(
+                lambda _li, _o, _n, _t=_tv, _k=_key: BoardLayoutManager.save_board_order(
+                    _k, BoardLayoutManager.current_column_order(_t)))
+
+    def _stab_table_at(self, i):
+        """按页签下标取表（-1 / 越界返回 None）。"""
+        _tabs = (self._tbl_freq, self._tbl_note, self._tbl_day, self._tbl_score)
+        if 0 <= i < len(_tabs):
+            return _tabs[i]
+        return None
+
+    def _restore_saved_column_order(self):
+        """v44.26：把 4 张表各自保存的列顺序恢复（幂等；QTableWidget 行重建不挪列，
+        每次 _load 后补一次做保险，restore 内部已 blockSignals 不反向写盘）。"""
+        import traceback
+        try:
+            for _i, _tv in enumerate((self._tbl_freq, self._tbl_note,
+                                      self._tbl_day, self._tbl_score)):
+                _saved = BoardLayoutManager.load_board_order(_STAB_BOARD_KEYS[_i])
+                if _saved:
+                    BoardLayoutManager.restore_column_order(_tv, _saved)
+        except Exception:
+            traceback.print_exc()
+
+    def _open_column_order(self):
+        """v44.26：「列顺序」按钮 —— 作用于当前页签的表（评分卡页签取内嵌表）。"""
+        _i = self._tabs.currentIndex()
+        _tv = self._stab_table_at(_i)
+        if _tv is None:
+            return
+        if open_board_column_order(self, _tv, _STAB_BOARD_KEYS[_i],
+                                   _STAB_TITLES[_i], None):
+            toast("列顺序已更新并保存", parent=self)
+
     def _load(self):
         if not os.path.exists(_DB_PATH):
             self._set_status("未找到审计库，无法统计")
@@ -157,6 +209,8 @@ class DataStabilityDialog(QDialog):
             c.close()
             self._set_status(
                 "deviation_history 共 %d 条；阈值≥%d 的反复改物料 %d 个" % (tot, n, len(rows)))
+            # v44.26：行重建不挪列序，但每次刷新后补一次恢复做保险（幂等、内部 blockSignals 不反向写盘）
+            self._restore_saved_column_order()
         except Exception as e:
             message_box.error(
                 self, "读取审计记录失败",

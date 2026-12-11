@@ -8,6 +8,7 @@ ZPP011 主窗口 (PySide6 迁移版)
 import os
 import time
 import json
+import traceback
 from datetime import datetime
 import pandas as pd
 import re
@@ -83,6 +84,7 @@ from gui_pyside6.dialogs.filter_explainer_dialog import FilterExplainerDialog
 from gui_pyside6.utils.icons import add_icon_action, get_icon
 from gui_pyside6.utils.table_autofit import install_adaptive, get_adaptive
 from gui_pyside6.utils.excel_autofit import to_excel_autofit
+from gui_pyside6.utils.board_layouts import BoardLayoutManager
 from gui_pyside6.controllers.column_controller import ColumnController
 from gui_pyside6.controllers.filter_preset_controller import FilterPresetController
 from gui_pyside6.controllers.dashboard_controller import DashboardController
@@ -736,6 +738,13 @@ class MainWindow(QMainWindow):
             # 置于 _populate 外（只执行一次），避免表格刷新时重复安装控制器。
             install_adaptive(table, mode='content', respect_fixed=False,
                              key='audit_change_detail')
+            # v44.26：拖动表头即时落盘（列顺序持久化，下次开窗恢复；
+            # 工具栏太挤不加「列顺序」按钮，靠拖表头 + 自动恢复即可）
+            table.horizontalHeader().setSectionsMovable(True)   # v44.26：表头可拖动
+            table.horizontalHeader().sectionMoved.connect(
+                lambda _li, _o, _n: BoardLayoutManager.save_board_order(
+                    "audit_change_detail",
+                    BoardLayoutManager.current_column_order(table)))
 
             # 待处理变动列表（标记已读后从此移除并刷新表格）；行内 UserRole 存 remaining 索引，排序/部分标记后仍可正确映射
             remaining = list(changes)
@@ -850,6 +859,14 @@ class MainWindow(QMainWindow):
             table.horizontalHeader().sectionClicked.connect(_on_sort_click)
 
             _populate(remaining[:MAX_DISPLAY], with_progress=True)
+            # v44.26：恢复上次保存的列顺序（幂等；QTableWidget 行重建不挪列，
+            # 首次填充后恢复一次即可，restore 内部已 blockSignals 不反向写盘）
+            try:
+                _saved_order = BoardLayoutManager.load_board_order("audit_change_detail")
+                if _saved_order:
+                    BoardLayoutManager.restore_column_order(table, _saved_order)
+            except Exception:
+                traceback.print_exc()
 
             # 右键：复制单元格 / 复制整行
             _ctx_index = [None]  # 记录右键所在的单元格，避免整行选中导致取错列

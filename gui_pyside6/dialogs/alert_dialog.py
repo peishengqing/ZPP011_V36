@@ -28,6 +28,7 @@ from gui_pyside6.utils.table_sort import enable_click_sort
 from gui_pyside6.utils.excel_autofit import to_excel_autofit
 from gui_pyside6.widgets.sort_badge_header import SortBadgeHeader
 from gui_pyside6.utils.column_filter import ColumnFilterController
+from gui_pyside6.utils.board_layouts import BoardLayoutManager, open_board_column_order
 from gui_pyside6.utils.board_empty_hint import empty_hint_text, set_empty_hint
 from gui_pyside6.utils.row_number_gutter import enable_row_numbers
 from gui_pyside6.utils.icons import add_icon_action, make_button
@@ -40,6 +41,10 @@ from gui_pyside6.components import dialog_chrome
 
 class AlertDialog(QDialog):
     """替代料看板对话框 - 替代料偏差预警，支持标记已读"""
+
+    # v44.26：列顺序长久记忆（与负损/正损/半成品/预警同款 board_layouts.json 机制）
+    BOARD_KEY = "alt"
+    BOARD_TITLE = "替代料看板"
 
     def __init__(self, alerts_df, main_window, parent=None):
         super().__init__(parent)
@@ -183,6 +188,13 @@ class AlertDialog(QDialog):
         self.btn_fullscreen.clicked.connect(self.toggle_fullscreen)
         op_row.addWidget(self.btn_fullscreen)
 
+        # v44.26：列顺序按钮（与负损/正损/半成品/预警看板同款入口，持久化到 board_layouts.json）
+        self.btn_col_order = QPushButton("☰ 列顺序")
+        self.btn_col_order.setMinimumWidth(80)
+        self.btn_col_order.setToolTip("调整列显示顺序并长久保存（也可以直接拖动表头改变）")
+        self.btn_col_order.clicked.connect(self._open_column_order)
+        op_row.addWidget(self.btn_col_order)
+
         op_row.addStretch()
         # v43.397：不进可见布局（同上）
         # self._main_filter_vlayout.addLayout(op_row)
@@ -297,6 +309,13 @@ class AlertDialog(QDialog):
         except Exception:
             pass
         self.header.sectionClicked.connect(self.col_filter_ctrl.on_header_clicked)
+        # v44.26：表头可拖动（拖动即落盘 board_layouts.json）
+        self.header.setSectionsMovable(True)
+        # v44.26：拖动表头即时保存列顺序（与预警看板同款落盘 board_layouts.json）；
+        # restore_column_order 内部已 blockSignals，恢复中间态不会反向写盘。
+        self.header.sectionMoved.connect(
+            lambda _li, _o, _n: BoardLayoutManager.save_board_order(
+                self.BOARD_KEY, BoardLayoutManager.current_column_order(self.table_view)))
         self.header.setStretchLastSection(False)
         enable_row_numbers(self.table_view)
         self.table_view.verticalHeader().setDefaultSectionSize(28)
@@ -453,6 +472,7 @@ class AlertDialog(QDialog):
             filtered["AI建议"] = ""
         self.source_model.setDataFrame(filtered)
         self._sort_ctrl.reapply()  # 恢复排序态
+        self._restore_saved_column_order()  # v44.26：setDataFrame 重置表头后恢复用户列顺序
         set_empty_hint(self.table_view,
                        empty_hint_text(len(filtered), df, self.filter_mode))
 
@@ -808,6 +828,10 @@ class AlertDialog(QDialog):
         for _hc in ('_post_audit_changed', '_quarantined', '是否替代料'):
             if _hc in df.columns:
                 self.table_view.setColumnHidden(df.columns.get_loc(_hc), True)
+
+        # v44.26：setModel + 藏列后先恢复一次已存列顺序（后续 _apply_default_filter
+        # → _apply_filter 里 setDataFrame 会再触发一次恢复，二者幂等不冲突）。
+        self._restore_saved_column_order()
 
         # 先建半成品分类筛选器，再定默认视图 —— 让复选框状态（_semi_class_filter）
         # 先落定，避免后续 _apply_default_filter 的行数判定被残留筛选影响
@@ -1355,6 +1379,36 @@ class AlertDialog(QDialog):
         per = remaining // n if n else 0
         for col, cw in zip(visible_cols, content_widths):
             self.table_view.setColumnWidth(col, max(120, cw + per))
+
+    def _restore_saved_column_order(self):
+        """v44.26：把 board_layouts.json 里保存的列顺序恢复到当前表头（幂等）。
+
+        任何一次 model.setDataFrame（set_data / _apply_filter）都会把表头视觉序
+        重置回逻辑序，所以每次刷新后都要再恢复一次，用户自定义顺序才「长久」。
+        restore_column_order 内部已 blockSignals，不会把中间态反向写盘。"""
+        import traceback
+        try:
+            _saved_order = BoardLayoutManager.load_board_order(self.BOARD_KEY)
+            if _saved_order:
+                BoardLayoutManager.restore_column_order(self.table_view, _saved_order)
+        except Exception:
+            traceback.print_exc()
+
+    def _open_column_order(self):
+        """v44.26：「列顺序」按钮 — 弹列顺序设置对话框，确定后应用并长久保存。"""
+        model = self.table_view.model()
+        if model is None or model.columnCount() == 0:
+            toast("当前没有数据，无法调整列顺序", parent=self)
+            return
+        # 默认顺序 = 当前逻辑列序（set_data 重排后的顺序），供对话框「恢复默认」用
+        default_order = [
+            str(model.headerData(c, Qt.Horizontal)).replace('\n', '')
+            for c in range(model.columnCount())
+            if model.headerData(c, Qt.Horizontal)
+        ]
+        if open_board_column_order(self, self.table_view, self.BOARD_KEY,
+                                   self.BOARD_TITLE, default_order):
+            toast("列顺序已更新并保存", parent=self)
 
     def toggle_fullscreen(self):
         # 修复（2026-10-01）：改用 showMaximized() 而非 showFullScreen()。
