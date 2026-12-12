@@ -59,7 +59,7 @@ VERSION_HISTORY = [
                 "【验证】py_compile+pyflakes+pytest 全量（942 passed）+F01 闭合自检 +\n"
                 "GUI 冒烟（offscreen 16 项）端到端 PASS。\n"
                 "验证：在沙箱干净克隆中跑完整门禁 EXIT=0，942 passed 全绿，修复前后未\n"
-                "破坏既有行为。
+                "破坏既有行为。\n"
             ),
         },
         {
