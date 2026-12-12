@@ -11,6 +11,7 @@ from PySide6.QtCore import QObject, Signal
 
 from core.read_status import (
     load_read_status,
+    get_deviation_history_batch,
     record_deviation_change,
     record_deviation_change_batch,
     save_snapshot_batch,
@@ -36,6 +37,59 @@ def _net_lookup(df: pd.DataFrame) -> dict:
         return {}
     s = pd.to_numeric(df[NET_QTY_COL], errors='coerce')
     return {str(k): (None if pd.isna(v) else float(v)) for k, v in zip(df['data_id'], s)}
+
+
+def _as_number(text):
+    """历史表里的值（统一存成字符串）→ float；转不了返回 None。"""
+    try:
+        if text is None or str(text).strip() == '':
+            return None
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def _fill_old_from_history(changes, data_ids):
+    """基线缺失 / 比不出差异时，旧值回落到变动历史表（v44.38，只读）。
+
+    修复前每次启动后的首次分析会把空备注行的整条基线刷成当前值，库里这些行的
+    基线等于新值、比不出差异，变动提醒的旧值列只剩「（无旧值）」、净偏差前=后。
+    变动历史表里记着当时真实的旧值，这里只读查回来补上——不写库、不改任何基线。
+    """
+    if not changes or not data_ids:
+        return
+    try:
+        hist = get_deviation_history_batch(list({str(c.get('data_id', '')) for c in changes}))
+    except Exception:
+        return
+    if not hist:
+        return
+    for c in changes:
+        did = str(c.get('data_id', ''))
+        field = c.get('field')
+        had_old = c.get('old_value') is not None
+        pair = hist.get((did, field))
+        if pair is None and not had_old:
+            # 字段是按兜底规则猜的（实际数量）：换用历史里该行最近真正变过的那个字段
+            for alt in ('实际数量', '备注原因', '产量', '净偏差数量'):
+                if (did, alt) in hist:
+                    pair, field = hist[(did, alt)], alt
+                    c['field'] = alt
+                    break
+        if pair is not None and not had_old:
+            old_text, new_text = pair
+            c['old_value'] = _as_number(old_text) if field != '备注原因' else old_text
+            if c.get('new_value') is None:
+                c['new_value'] = _as_number(new_text) if field != '备注原因' else new_text
+        # 净偏差前值：库里基线比不出差异（前=后）时，同样回落到历史记录
+        net_old = c.get('net_old')
+        net_new = c.get('net_new')
+        if net_old is None or (not had_old and net_new is not None and net_old == net_new):
+            net_pair = hist.get((did, '净偏差数量'))
+            if net_pair is not None:
+                c['net_old'] = _as_number(net_pair[0])
+                if c.get('net_new') is None:
+                    c['net_new'] = _as_number(net_pair[1])
 
 
 class ReadStatusService(QObject):
@@ -126,14 +180,33 @@ class ReadStatusService(QObject):
             cur_yield = pd.Series([np.nan] * len(df), index=df.index)
         cur_net = _net_series(df)
 
+        # 历史值（基线），下面建基线 / 详细比对共用
+        hist_snap = pd.to_numeric(df['_hist_snap'], errors='coerce')
+        hist_yield = pd.to_numeric(df['_hist_yield'], errors='coerce')
+        hist_net = pd.to_numeric(df['_hist_net'], errors='coerce')
+
         # 旧记录无基线 → 静默建立基线
+        # v44.38：只补「确实缺」的那几项，已有的基线原样写回，不再拿当前值整条覆盖。
+        # 此前这里对 missing_baseline 的行一律写 (当前数量, 当前备注, 当前产量, 当前净值)，
+        # 而 missing_baseline 把「备注基线为空」也算成缺——程序每次启动都会把空备注
+        # 基线统一改成 NULL（init_db），于是启动后第一次分析就把这些行的整条基线刷成
+        # 了当前值：变动在内存里检测到了、历史表也记下了真实旧值，可库里的基线已经是
+        # 新值，变动提醒再去比对就比不出差异，「旧值」列只剩「（无旧值）」、净偏差
+        # 前=后；没确认的变动再分析一次还直接消失（裴哥 2026-12-12 报障「无旧值」）。
         if missing_baseline.any():
+            m = missing_baseline
+            raw_note = df['_hist_note']
+            # 连数量基线都没有 = 从未建过基线的老记录，备注基线取当前备注（与旧行为一致）；
+            # 有数量基线、只是备注基线为空：空本身就是它的基线（当时没写备注），补成 ''
+            never_built = hist_snap.isna()
+            note_val = raw_note.where(raw_note.notna() & ~never_built,
+                                      cur_note.where(never_built, ''))
             init_records = list(zip(
-                df.loc[missing_baseline, 'data_id'],
-                cur_qty[missing_baseline],
-                cur_note[missing_baseline],
-                cur_yield[missing_baseline],
-                cur_net[missing_baseline],
+                df.loc[m, 'data_id'],
+                hist_snap[m].where(hist_snap[m].notna(), cur_qty[m]),
+                note_val[m],
+                hist_yield[m].where(hist_yield[m].notna(), cur_yield[m]),
+                hist_net[m].where(hist_net[m].notna(), cur_net[m]),
             ))
             save_snapshot_batch(init_records)
 
@@ -155,11 +228,8 @@ class ReadStatusService(QObject):
         need_detailed = has_fp & (df['_hist_fp'] != df['_cur_fp']) | ~has_fp
 
         # 向量化比对（仅对需要详细比对的行）
-        # 历史值（可能不在需要比对的索引上，需要过滤）
-        hist_snap = pd.to_numeric(df['_hist_snap'], errors='coerce')
-        hist_note = df['_hist_note'].apply(self._norm_note)
-        hist_yield = pd.to_numeric(df['_hist_yield'], errors='coerce')
-        hist_net = pd.to_numeric(df['_hist_net'], errors='coerce')
+        # 历史值（可能不在需要比对的索引上，需要过滤）—— hist_snap / hist_yield / hist_net
+        # 已在「建基线」前算好，这里直接用
         # 对需要详细比对的行进行比对
         detailed_indices = df.index[need_detailed]
         qty_changed = pd.Series(False, index=df.index)
@@ -465,6 +535,11 @@ class ReadStatusService(QObject):
                 'net_new': net_new,
                 'is_new': bool(new_flag.at[idx]),
             })
+        # v44.38：基线缺失时旧值回落到变动历史表（只读兜底）。
+        # 修复前每次启动后的首次分析会把空备注行的整条基线刷成当前值（v44.38 已修），
+        # 库里这些行的基线等于新值、比不出差异，弹窗旧值列只剩「（无旧值）」、
+        # 净偏差前=后。历史表里记着当时真实的旧值，这里只读查回来补上，不写库。
+        _fill_old_from_history(changes, data_ids)
         return changes
 
     def detect_and_notify_changes(self, old_df: pd.DataFrame, new_df: pd.DataFrame):

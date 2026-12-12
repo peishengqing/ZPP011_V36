@@ -262,7 +262,6 @@ class MainWindow(QMainWindow):
         self._col_filter_hint_label.setObjectName("colFilterHintLabel")
         self._col_filter_hint_label.setToolTip("当前已设列头取值过滤的列（橙色三角标记）；点「列头筛选」按钮后点任意列头弹取值勾选浮层")
         # 样式在两份主题 QSS 的 QLabel#colFilterHintLabel 里，代码侧只保留 objectName
-        self._col_filter_hint_label.show()  # 无筛选时显示「0 列」，让用户知道哪些列被筛过
         # v43.143：提示标签改为「可点即清除」入口。此前它只是纯 QLabel，用户想取消筛选
         # 只能开浮层重新勾选一遍，且关掉筛选模式也不清筛选（实测），观感=「无法取消」。
         # 现在左键/右键点它都弹菜单：逐列清除 + 清除全部。
@@ -273,6 +272,10 @@ class MainWindow(QMainWindow):
             "当前已设列头取值过滤的列（表头橙色三角标记）。\n"
             "点此标签 → 菜单里可「清除此列」或「清除全部列头筛选」。")
         self.statusBar().addPermanentWidget(self._col_filter_hint_label)
+        # 无筛选时显示「0 列」，让用户知道哪些列被筛过。
+        # v44.37：必须先挂进状态栏再 show——标签此时还没有父窗口，先 show 等于开一个
+        # 标题为「ZPP011」的独立窗口（下一行才被收回主窗口）。
+        self._col_filter_hint_label.show()
 
         # v43.349 第五期A：版本号从标题栏主标题里摘出来，放状态条最右（低频信息右置，
         # 设计稿 .status-right）。改造前它挤在「云南达利ZPP011生产偏差分析器 v43.348」

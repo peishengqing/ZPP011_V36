@@ -209,9 +209,11 @@ class VerdictBanner(_ThemedFrame):
         self.lbl_sub = QLabel(sub_text)
         self.lbl_sub.setObjectName("verdictSub")
         self.lbl_sub.setWordWrap(True)
-        self.lbl_sub.setVisible(bool(sub_text))
         col.addWidget(self.lbl_sub)
         lay.addLayout(col, 1)
+        # v44.37：先入布局再定显隐——col 要等上一行并进 lay 才有归属控件，
+        # 在那之前 setVisible(True) 会让副标题标签先当一下独立窗口。
+        self.lbl_sub.setVisible(bool(sub_text))
         self._watch_theme()
 
     def set_verdict(self, main_text, sub_text=None, tone=None):

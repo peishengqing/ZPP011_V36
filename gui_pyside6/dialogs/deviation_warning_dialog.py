@@ -179,6 +179,14 @@ class DeviationWarningDialog(QDialog):
         # v43.341：内容先装在 host 上，__init__ 末尾再包 DashboardShell；
         # 后面几百行 layout.addWidget(...) 全部零改动。
         self._shell_host = QWidget()
+        # v44.37：v43.397 起「只创建、不进可见布局」的筛选行统一停放到这个隐藏容器下。
+        # 此前它们没有任何父窗口，而 set_data 会按数据列存在性对它们调 setVisible(True)——
+        # 对没有父窗口的控件来说这就是 show() 一个独立顶层窗口：标题栏是程序名
+        # 「ZPP011」，任务栏各占一格（裴哥 2026-12-12 报障「这个小窗口还是有」：
+        # 车间分隔线 / 车间标签 / 车间下拉 / 组件物料类型行 / 半成品分类行共 5 个）。
+        # 挂到隐藏容器下之后，这些控件怎么 show 都只在容器里面，不可能再漏成窗口。
+        self._unplaced = QWidget(self)
+        self._unplaced.hide()
         layout = QVBoxLayout(self._shell_host)
         attach_snapshot_bar(self, layout)
         layout.setContentsMargins(6, 6, 6, 6)
@@ -265,6 +273,7 @@ class DeviationWarningDialog(QDialog):
         # v43.397：对齐隔离区——筛选区只留「搜索行 + 净偏差数量区间行」两行。
         # 本行及以下各行的控件照常创建（对象与信号保留，业务逻辑不崩），但不加入可见布局。
         # self._main_filter_vlayout.addLayout(row1)
+        self._park(row1)
 
         # ==== 第3行：工厂 / 隔离区 / 偏差方向 / 车间（v43.396 从第1行拆出）====
         row_dim = QHBoxLayout()
@@ -350,6 +359,7 @@ class DeviationWarningDialog(QDialog):
         row_dim.addStretch()
         # v43.397：不进可见布局（同上）
         # self._main_filter_vlayout.addLayout(row_dim)
+        self._park(row_dim)
 
         # ==== 第2行：净偏差数量区间（独立一行，与隔离区对话框完全同款，v43.382）====
         # 裴哥：整个筛选区做成和隔离区一样——净偏差数量单独一行「净偏差数量区间：不限~不限」
@@ -390,7 +400,7 @@ class DeviationWarningDialog(QDialog):
 
         # ==== 第3行：料别 + 组件物料类型（常显；组件物料类型列缺失时由 set_data 只藏自身）====
         # 组件物料类型：动态级联筛选（v43.189）。
-        self._row_mat_widget = QWidget()
+        self._row_mat_widget = QWidget(self._unplaced)
         self._row_mat = QHBoxLayout(self._row_mat_widget)
         self._row_mat.setContentsMargins(0, 0, 0, 0)
         self._row_mat.setSpacing(6)
@@ -447,7 +457,7 @@ class DeviationWarningDialog(QDialog):
         # 由原复选框网格（QGroupBox+QGridLayout，食品/饮料各占一行）改为与隔离区同风格的
         # 普通按钮组；筛选语义不变：_semi_class_filter 集合（空=全部），多选=OR，
         # 「全部」与其他互斥。死选项收窄/重建逻辑见 _build_semi_buttons。
-        self._row_semi_widget = QWidget()
+        self._row_semi_widget = QWidget(self._unplaced)
         self._row_semi = QHBoxLayout(self._row_semi_widget)
         self._row_semi.setContentsMargins(0, 0, 0, 0)
         self._row_semi.setSpacing(6)
@@ -473,7 +483,7 @@ class DeviationWarningDialog(QDialog):
         # self._main_filter_vlayout.addWidget(self._row_semi_widget)
 
         # ==== 第5行：替代料 + 是否备注（常显，v43.382 起不再随展开/收起隐藏）====
-        self._row3_widget = QWidget()
+        self._row3_widget = QWidget(self._unplaced)
         self._row3 = QHBoxLayout(self._row3_widget)
         # 替代料
         self.alt_sep = QFrame()
@@ -537,7 +547,7 @@ class DeviationWarningDialog(QDialog):
         # self._main_filter_vlayout.addWidget(self._row3_widget)
 
         # ==== 第6行：批量操作 + 放大按钮（常显）====
-        self._row4_widget = QWidget()
+        self._row4_widget = QWidget(self._unplaced)
         self._row4 = QHBoxLayout(self._row4_widget)
         self.btn_batch_read = QPushButton("批量标记已读")
         self.btn_batch_read.setMinimumWidth(100)
@@ -631,6 +641,16 @@ class DeviationWarningDialog(QDialog):
         btn_layout.addStretch()
         btn_layout.addWidget(close_btn)
         layout.addLayout(btn_layout)
+
+    def _park(self, row_layout):
+        """把一条不进可见布局的筛选行（孤儿布局）挂到隐藏容器 _unplaced 下。
+
+        布局本身不是控件，没人认领时里面的控件就没有父窗口；装进一个挂在隐藏
+        容器下的承载控件里，它们才有祖先（v44.37）。
+        """
+        holder = QWidget(self._unplaced)
+        holder.setLayout(row_layout)
+        return holder
 
     def _on_search_changed(self):
         """关键字搜索框防抖回调：更新关键字并重新筛选"""
