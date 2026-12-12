@@ -112,3 +112,36 @@ def test_mark_file_loaded_tolerates_bad_path(ctrl):
     ctrl.mark_file_loaded(None)
     ctrl.mark_file_loaded("Z:/不存在的目录/不存在.xlsx")
     assert ctrl._monitor_loaded == set()
+
+
+# ═══════════ v44.28：Excel/WPS 锁文件（~$）跳过 ═══════════
+
+def test_lockfile_rejected_by_filter(ctrl):
+    """~$ 锁文件直接不进候选；正主文件与普通后缀过滤不受影响。"""
+    assert ctrl._is_monitor_accepted_file("ZPP011_20261201-20261210.xlsx")
+    assert not ctrl._is_monitor_accepted_file("~$ZPP011_20261201-20261210.xlsx")
+    assert not ctrl._is_monitor_accepted_file("说明.txt")
+    assert not ctrl._is_monitor_accepted_file("~$说明.docx")
+
+
+def test_lockfile_never_queued(ctrl, tmp_path):
+    """核心回归：正主文件被 Excel 打开时（锁文件 mtime 最新），监控不再
+    反复排队锁文件、每 ~24s 刷「监控到新文件/被占用」。"""
+    _write_excel_like(tmp_path / "~$ZPP011_20261201-20261210.xlsx")
+    ctrl._scan_monitor_dir()
+    ctrl._scan_monitor_dir()
+    assert ctrl._monitor_pending == set()
+    assert not any("监控到新文件" in m for _lvl, m in ctrl.mw.logs)
+    assert not any("被占用" in m for _lvl, m in ctrl.mw.logs)
+
+
+def test_lockfile_does_not_shadow_real_file(ctrl, tmp_path):
+    """正主文件与锁文件并存：锁文件被跳过，正主文件照常排队自动加载。"""
+    real = _write_excel_like(tmp_path / "ZPP011_20261201-20261210.xlsx")
+    lock = _write_excel_like(tmp_path / "~$ZPP011_20261201-20261210.xlsx", size=1)
+    os.utime(lock, (time.time() + 20, time.time() + 20))   # 锁文件 mtime 最新（旧逻辑会选中它）
+    ctrl._scan_monitor_dir()
+    ctrl._scan_monitor_dir()
+    assert any(k[0] == os.path.normpath(real) for k in ctrl._monitor_pending), \
+        "正主文件应照常排队: %s" % ctrl._monitor_pending
+    assert not any(os.path.basename(k[0]).startswith("~$") for k in ctrl._monitor_pending)

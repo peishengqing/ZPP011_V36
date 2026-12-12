@@ -41,6 +41,14 @@ class FileMonitorController:
 
     def _is_monitor_accepted_file(self, fname):
         """判断文件名是否被监控接受（基于后缀和名称模式）"""
+        # v44.28：跳过 Excel/WPS 打开文件时的 owner 锁文件（~$xxx.xlsx）。
+        # 它与正主文件同名同后缀、且打开期间 mtime 最新，旧逻辑会把它当
+        # 「目录里最新的文件」排队加载 → 被占用重试 6 次 → 放弃 → 下一轮
+        # 再来，每 ~24 秒刷一轮「监控到新文件 / 被占用」日志（实测
+        # 2026-12-11 日志 78 次），且正主文件被锁文件遮住、永远排不上。
+        # owner 锁文件固定以 ~$ 开头，跳过即可；正主文件仍走占用重试逻辑。
+        if fname.startswith("~$"):
+            return False
         fn, ext = os.path.splitext(fname)
         if ext.lower() not in (".xlsx", ".xls"):
             return False

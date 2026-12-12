@@ -14,6 +14,28 @@ AUTHOR = "裴盛清"
 # 版本列表：最新版本在索引 0
 VERSION_HISTORY = [
         {
+            "version": "v44.28",
+            "date": "2026-12-12",
+            "features": (
+                "修复：文件夹监控把 Excel/WPS 锁文件当数据文件，空转刷日志。\n"
+                "【报障】正主文件在 Excel 里打开期间，日志每 ~24 秒重复一轮\n"
+                "「📥 监控到新文件 → ⚠️ 文件仍被占用，暂未加载：~$ZPP011_….xlsx」\n"
+                "（实测 2026-12-11 日志 78 次，09:55~10:26 不间断）。\n"
+                "【根因】~$ 开头是 Excel/WPS 打开文件时的 owner 锁文件，与正主\n"
+                "文件同名同后缀、且打开期间 mtime 最新。_scan_monitor_dir 只取\n"
+                "「mtime 最新的一个」，于是锁文件永远排第一：排队 → 被占用重试\n"
+                "6 次 → 放弃 → 下一轮再来；正主文件被永久遮住排不上。\n"
+                "【改动】file_monitor_controller._is_monitor_accepted_file 对\n"
+                "「~$」前缀直接返回 False（owner 锁文件固定该前缀）；正主文件的\n"
+                "占用重试逻辑不动。v43.388 的 mark_file_loaded 指纹机制管的是\n"
+                "「同一文件重复提示」，管不到锁文件这个不同路径，两者互补。\n"
+                "【新增回归测试】test_file_monitor_controller 3 例：~$ 被过滤器\n"
+                "拒绝 / 锁文件永不排队不刷日志 / 锁文件存在时正主文件照常排队。\n"
+                "验证：py_compile + pyflakes 0 issue；test_file_monitor_controller\n"
+                "8/8 通过。"
+            ),
+        },
+        {
             "version": "v44.27",
             "date": "2026-12-11",
             "features": (
