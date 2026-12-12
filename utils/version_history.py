@@ -14,6 +14,28 @@ AUTHOR = "裴盛清"
 # 版本列表：最新版本在索引 0
 VERSION_HISTORY = [
         {
+            "version": "v44.29",
+            "date": "2026-12-12",
+            "features": (
+                "修复：提交通前门禁在本机不可运行（解释器硬编码指向不存在的 venv）。\n"
+                "【现状】tools/pre_push_gate.py 的 PYFLAKES_PY/TEST_PY 默认值硬编码\n"
+                "两台旧机器的绝对路径（.workbuddy envs/default 与\n"
+                "hermes-agent\\venv）。本机 hermes venv 已不存在 → ③pytest、\n"
+                "④F01 闭合自检、⑤GUI 冒烟三个环节直接崩；②pyflakes 还能靠\n"
+                ".workbuddy 环境撞对。换机即崩的隐患正是《ZPP011_优化方案\n"
+                "_20261128.md》方向二点名的问题，本次落地修复。\n"
+                "【改动】两个解释器默认改为 sys.executable（当前解释器），\n"
+                "ZPP011_PYFLAKES_PY / ZPP011_TEST_PY 环境变量覆盖保留，\n"
+                "多环境机器行为不变。配套：本机开发环境补装\n"
+                "pytest-cov 7.1.0 / pytest-mock 3.17.0（此前 pytest.ini 的\n"
+                "--cov 参数让 python -m pytest tests/ 直接报错，README 的\n"
+                "测试命令在本机不可用）。\n"
+                "【验证】git 克隆沙箱（用户目录重定向）里跑修复后的完整门禁：\n"
+                "五环节 py_compile+pyflakes(动态基线)+pytest 全量+F01+GUI 冒烟\n"
+                "端到端 PASS。"
+            ),
+        },
+        {
             "version": "v44.28",
             "date": "2026-12-12",
             "features": (

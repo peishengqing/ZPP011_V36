@@ -42,12 +42,12 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-PYFLAKES_PY = os.environ.get(
-    'ZPP011_PYFLAKES_PY',
-    r'C:\Users\Administrator\.workbuddy\binaries\python\envs\default\Scripts\python.exe')
-TEST_PY = os.environ.get(
-    'ZPP011_TEST_PY',
-    r'C:\Users\Administrator\AppData\Local\hermes\hermes-agent\venv\Scripts\python.exe')
+# 解释器默认取「当前解释器」（v44.29 可移植性修复）：旧默认硬编码两台旧机器的
+# 绝对路径（.workbuddy envs/default 与 hermes-agent venv），换机/venv 变更后门禁
+# 直接崩——本机 hermes venv 已不存在，pytest/冒烟/F01 三环节全挂。
+# 环境变量覆盖保留：ZPP011_PYFLAKES_PY / ZPP011_TEST_PY。
+PYFLAKES_PY = os.environ.get('ZPP011_PYFLAKES_PY', sys.executable)
+TEST_PY = os.environ.get('ZPP011_TEST_PY', sys.executable)
 
 REPO = (Path(sys.argv[1]).resolve() if len(sys.argv) > 1
         else Path(__file__).resolve().parent.parent)

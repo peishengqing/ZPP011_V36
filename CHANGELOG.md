@@ -4,6 +4,17 @@
 
 ---
 
+## v44.29 — 修复：提交通前门禁在本机不可运行（解释器硬编码）
+
+**发布日期：2026-12-12**
+
+- **现状**：`tools/pre_push_gate.py` 的 `PYFLAKES_PY`/`TEST_PY` 默认值硬编码两台旧机器的绝对路径（`.workbuddy envs/default` 与 `hermes-agent\venv`）。本机 hermes venv 已不存在 → ③pytest、④F01 闭合自检、⑤GUI 冒烟三个环节直接崩。这正是《ZPP011_优化方案_20261128.md》方向二点名的「换机即崩」隐患，本次落地修复。
+- **改动**：两个解释器默认改为 `sys.executable`（当前解释器）；`ZPP011_PYFLAKES_PY` / `ZPP011_TEST_PY` 环境变量覆盖保留，多环境机器行为不变。
+- **配套**：本机开发环境补装 `pytest-cov 7.1.0` / `pytest-mock 3.17.0`——此前 `pytest.ini` 的 `--cov` 参数让 `python -m pytest tests/` 直接报错，README 的测试命令在本机不可用。
+- 验证：git 克隆沙箱（用户目录重定向）里跑修复后的完整门禁，五环节端到端 PASS。
+
+---
+
 ## v44.28 — 修复：文件夹监控把 Excel/WPS 锁文件当数据文件，空转刷日志
 
 **发布日期：2026-12-12**
