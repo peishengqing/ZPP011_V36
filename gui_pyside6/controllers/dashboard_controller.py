@@ -367,7 +367,7 @@ class DashboardController:
             if "偏差率(%)" not in df.columns:
                 QMessageBox.information(self.mw, "提示", "当前数据无偏差率列")
                 return
-            # 筛选替代料：有差异 或 偏差率超阈值 都进看板
+            # 筛选替代料：组净偏差率 ≥ 阈值才进看板（v44.34 口径，判据在 filter_alt_alerts）
             threshold = getattr(self.mw.alert_monitor, 'threshold', 10)
             if "是否替代料" in df.columns:
                 alerts_df = filter_alt_alerts(df, threshold)

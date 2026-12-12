@@ -12,29 +12,33 @@ import pandas as pd
 from PySide6.QtCore import QObject, Signal, QTimer
 
 
-def filter_alt_alerts(df, threshold):
-    """替代料看板过滤（与手动看板共用，保证逻辑一致）。
+def filter_alt_alerts(df, threshold=None):
+    """替代料看板过滤（与手动看板、未读队列、定时监控共用，保证逻辑一致）。
 
-    规则：
+    规则（v44.34 口径，裴哥 2026-12-12 拍板「净偏差率 + 10% 阈值」）：
       1. 仅保留替代料（是否替代料 == '是'）；
-      2. 进看板条件：偏差率绝对值 > 阈值  OR  替代料组内有差异（净偏差数量非零）。
-         即「替代料有差异都进看板」，不再被单行偏差率阈值挡在门外。
+      2. 组净偏差率绝对值 ≥ 阈值才进看板。
 
+    替代料一正一负互相顶替后，单行原始偏差率并不反映订单的真实偏差——
+    −52.87% / +127.29% 的两种面粉配对后组净偏差率只有 7.18%，不该再报警。
+    旧规则「原始偏差率 > 阈值 或 净偏差数量非零」会让这类行永远留在看板里，
+    表现为「加了替代料也不重算」。
+
+    threshold 留空 → 读 core.threshold_config（与偏差率预警是同一个数）。
+    缺「净偏差率」列时退回原始偏差率。
     返回过滤后的 DataFrame（保留原始全部列）；无匹配时返回空 DataFrame。
     """
-    if '是否替代料' not in df.columns or '偏差率(%)' not in df.columns:
+    if df is None or '是否替代料' not in df.columns:
+        return df.iloc[0:0] if df is not None else pd.DataFrame()
+    # 延迟导入：本模块被主窗口很早引入，不把配置读取链带进模块级导入
+    from core import threshold_config as _thr
+    rates = _thr.effective_rate_series(df)
+    if rates is None:
         return df.iloc[0:0]
-    alt = df[df['是否替代料'] == '是'].copy()
-    if alt.empty:
-        return alt
-    over_th = alt['偏差率(%)'].abs() > threshold
-    if '净偏差数量' in alt.columns:
-        # 净偏差数量非零 = 替代料组内有未被完全顶替的差异
-        has_diff = alt['净偏差数量'].fillna(0).abs() > 1e-6
-    else:
-        # 缺净偏差列时回退：仅按偏差率阈值
-        has_diff = pd.Series(False, index=alt.index)
-    return alt[over_th | has_diff]
+    if threshold is None:
+        threshold = _thr.get_thresholds()["alert_dev_rate_pct"]
+    alt = df['是否替代料'] == '是'
+    return df[alt & (rates.abs() >= threshold)].copy()
 
 
 class AlertMonitor(QObject):
@@ -88,11 +92,16 @@ class AlertMonitor(QObject):
     def _check_alerts(self, df):
         if '偏差率(%)' not in df.columns:
             return
-        # 仅替代料模式：替代料有差异 或 偏差率超阈值 都进看板（与手动看板一致）
+        # 仅替代料模式：组净偏差率 ≥ 阈值才进看板（v44.34，与手动看板一致）
         if self.only_alt_materials and '是否替代料' in df.columns:
             alerts_df = filter_alt_alerts(df, self.threshold)
         else:
-            alerts_df = df[df['偏差率(%)'].abs() > self.threshold]
+            # 非仅替代料模式：同样按「该行该用的偏差率」判（替代料行=组净偏差率）
+            from core import threshold_config as _thr
+            rates = _thr.effective_rate_series(df)
+            if rates is None:
+                return
+            alerts_df = df[rates.abs() > self.threshold]
         if alerts_df is None or alerts_df.empty:
             return
         # 已标记已读的替代料预警不再视为"新增"，避免跨会话重复打扰

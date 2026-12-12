@@ -193,6 +193,7 @@ class DataFrameModel(QAbstractTableModel):
         # 不再在这里抄一份 —— core.threshold_config 是主表橙色高亮 / 颜色筛选 /
         # 偏差率预警看板 / KPI 偏差预警 / 未读汇总共用的唯一一条，阈值与两个排除
         # 开关（SAP 除零钳位 +100.0%、实际=0 未投料）都在规则中心「阈值与提醒」页改。
+        # v44.34：替代料行按组净偏差率判——配对后落在阈值内的不再标橙。
         alert_mask = _thr.dev_alert_mask(self._data)
         self._alert_rows = set() if alert_mask is None else set(
             np.where(alert_mask.values)[0])
@@ -1068,22 +1069,16 @@ class AuditProxyModel(QSortFilterProxyModel):
             q = pd.to_numeric(df[std_col], errors='coerce').fillna(0.0) if std_col else pd.Series(0.0, index=idx)
             no_input = (a.abs() <= 0.001) & (q > 0.001)
             unused = no_input & (~sub)
-            c_rate_col = next((c for c in ('偏差率(%)', '偏差率') if c in cols), None)
-            if c_rate_col:
-                rv = pd.to_numeric(
-                    df[c_rate_col].astype(str).str.replace('%', '').str.strip(),
-                    errors='coerce')  # NaN 保留：abs(nan)>=thr 恒 False → 不告警（与原一致）
-                # 与 classify_row_color_keys / 主表橙色高亮同一份判据：阈值和两个排除
-                # 开关（SAP 除零钳位、未投料）都来自 core.threshold_config
-                alert = rv.abs() >= thr
-                _tcfg = _thr.get_thresholds()
-                if _tcfg["exclude_sap_zero_div"]:
-                    alert &= (rv - 100.0).abs() >= 1e-6
-                if _tcfg["exclude_unfed"]:
-                    alert &= ~no_input
-                alert &= (~changed) & (~quar)
-            else:
-                alert = pd.Series(False, index=idx)
+            # 偏差率预警：判据只在 core.threshold_config 一处（v44.34 起替代料行按组净
+            # 偏差率判）。这里不再手抄阈值 / 除零钳位 / 未投料三条规则——直接取向量化
+            # 掩码，保证与主表橙色高亮、偏差率预警看板、KPI 完全同口径；实例阈值仍以
+            # _alert_threshold 为准（规则中心保存后由 ThresholdController 同步）。
+            # get_thresholds() 返回的是进程内共享缓存：只拷贝，不改它。
+            _tcfg = dict(_thr.get_thresholds())
+            _tcfg["alert_dev_rate_pct"] = thr
+            _base_alert = _thr.dev_alert_mask(df, _tcfg)
+            alert = ((~changed) & (~quar) & _base_alert) if _base_alert is not None \
+                else pd.Series(False, index=idx)
             plain = ~(changed | quar | sub | unused | alert)
             ch_v, qu_v, su_v, us_v, al_v, pl_v = (
                 m.values for m in (changed, quar, sub, unused, alert, plain))
@@ -1215,6 +1210,31 @@ class AuditProxyModel(QSortFilterProxyModel):
         except (ValueError, TypeError):
             return str(left_data) < str(right_data)
 
+def _to_rate(v):
+    """单个偏差率值 → float；解析不了记 0（与 rate_series 对字符串列的宽容口径一致）。"""
+    try:
+        return float(str(v).replace('%', '').strip())
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def _row_is_alt_for_rate(row_data, df):
+    """这一行是否替代料——与 core.threshold_config.substitute_mask 同一套探测顺序。
+
+    先看标记列（是否替代料 / is_alt 取「是/True/true/1」），否则看替代料组列（非空即替代料）。
+    """
+    flag = _thr._first_col(df, _thr.ALT_FLAG_COLS)
+    if flag is not None:
+        return str(row_data.get(flag, '')).strip() in ("是", "True", "true", "1")
+    grp = _thr._first_col(df, _thr.ALT_GROUP_COLS)
+    if grp is not None:
+        v = row_data.get(grp, None)
+        if v is None or (isinstance(v, float) and pd.isna(v)):
+            return False
+        return str(v).strip() != ""
+    return False
+
+
 def classify_row_color_keys(row_data, df, threshold=None):
     """返回该行命中的颜色标记 key 集合，与主表行背景色/偏差率预警看板判定完全一致。
 
@@ -1227,7 +1247,8 @@ def classify_row_color_keys(row_data, df, threshold=None):
       _substitute_only  替代料
       _unused_only      未投料（实际=0 定额>0 且非替代料）
       _alert_only       偏差率预警（|偏差率| >= threshold，按配置排除 |偏差率| 恰为
-                       100% 的 SAP 除零钳位假值与未投料行，且非变更/非隔离行）
+                       100% 的 SAP 除零钳位假值与未投料行，且非变更/非隔离行；
+                       v44.34：替代料行按组净偏差率判，与 dev_alert_mask 同口径）
       _plain_only       无标记（五类皆非）
     """
     cfg = _thr.get_thresholds()
@@ -1262,22 +1283,27 @@ def classify_row_color_keys(row_data, df, threshold=None):
     is_unused = no_input and not is_substitute
 
     is_alert = False
-    alert_rate_col = None
-    for c in ['偏差率(%)', '偏差率']:
-        if c in df.columns:
-            alert_rate_col = c
-            break
-    if alert_rate_col:
-        rv_raw = row_data.get(alert_rate_col, 0)
-        try:
-            rv = float(str(rv_raw).replace('%', '').strip())
-        except (ValueError, TypeError):
-            rv = 0.0
-        if (abs(rv) >= threshold
-                and (abs(rv - 100.0) >= 1e-6 or not cfg["exclude_sap_zero_div"])
-                and (not no_input or not cfg["exclude_unfed"])
-                and not (is_changed or is_quarantined)):
-            is_alert = True
+    # v44.34：替代料行按组净偏差率判（与 dev_alert_mask / 主表橙色同一口径）。
+    # 除零钳位假值只可能出在原始偏差率上，净偏差率不套那条规则。
+    net_rate_col = _thr._first_col(df, _thr.NET_RATE_COLS) if _row_is_alt_for_rate(row_data, df) else None
+    if net_rate_col is not None:
+        rv = _to_rate(row_data.get(net_rate_col, 0))
+        is_alert = (abs(rv) >= threshold
+                    and (not no_input or not cfg["exclude_unfed"])
+                    and not (is_changed or is_quarantined))
+    else:
+        alert_rate_col = None
+        for c in ['偏差率(%)', '偏差率']:
+            if c in df.columns:
+                alert_rate_col = c
+                break
+        if alert_rate_col:
+            rv = _to_rate(row_data.get(alert_rate_col, 0))
+            if (abs(rv) >= threshold
+                    and (abs(rv - 100.0) >= 1e-6 or not cfg["exclude_sap_zero_div"])
+                    and (not no_input or not cfg["exclude_unfed"])
+                    and not (is_changed or is_quarantined)):
+                is_alert = True
 
     is_plain = not (is_changed or is_quarantined or is_substitute or is_unused or is_alert)
 

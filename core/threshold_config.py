@@ -19,11 +19,22 @@
 所以**不改默认值时行为逐字节不变**；改一次 = 五处一起变。
 
 字段（``config/threshold_config.json``）：
-  alert_dev_rate_pct    10.0  |偏差率| ≥ 此值 → 预警（主表橙色 / 颜色筛选 / 看板 / KPI）
+  alert_dev_rate_pct    10.0  |偏差率| ≥ 此值 → 预警（主表橙色 / 颜色筛选 / 看板 / KPI）；
+                              替代料行按组净偏差率判，替代料看板同此阈值（见下）
   anomaly_dev_rate_pct  30.0  |偏差率| > 此值 且 非替代料 → 真异常（KPI「真异常」）
   ai_pass_rate_min_pct  80.0  AI 通过率低于此值 → KPI 卡片标红（此前没有任何下限）
   exclude_sap_zero_div  True  |偏差率| 恰为 +100.0%（定额=0 的 SAP 除零钳位假值）不计入
   exclude_unfed         True  实际=0 且 定额>0（未投料，恒 -100%）不计入预警
+
+替代料口径（v44.34，裴哥 2026-12-12 拍板「净偏差率 + 10% 阈值」）：
+  替代料配对后一正一负互相顶替，单行原始偏差率不再反映订单的真实偏差（实测：
+  两种面粉 −52.87% / +127.29%，配对后组净偏差率只有 7.18%）。所以
+    · 偏差率预警：替代料行看「净偏差率(%)」，其余行照旧看原始偏差率；
+    · 替代料看板：只列组净偏差率绝对值 ≥ alert_dev_rate_pct 的替代料行
+      （旧规则「原始偏差率 > 阈值 或 净偏差数量非零」作废——它让配对后的行
+        永远留在看板里，表现为「加了替代料也不重算」）。
+  两个率都走 effective_rate_series()：主表橙色 / 颜色筛选 / 看板 / KPI / 未读队列
+  仍是同一条。缺「净偏差率(%)」列（裁过列的子表 / 旧数据）时退回原始偏差率。
 
 ⚠️ ``exclude_unfed`` 与 ``config/auto_read_rules.json`` 的同名开关是两回事：
    那个管「自动已读要不要跳过未投料行」（默认关），这个只管显示口径（默认开，
@@ -84,6 +95,8 @@ _NUM_KEYS = ("alert_dev_rate_pct", "anomaly_dev_rate_pct", "ai_pass_rate_min_pct
 _BOOL_KEYS = ("exclude_sap_zero_div", "exclude_unfed")
 
 RATE_COLS = ("偏差率(%)", "偏差率", "dev_rate")
+#: 组净偏差率（替代料抵消后的率，analysis.net_offset 写入）；替代料行判预警用它
+NET_RATE_COLS = ("净偏差率(%)", "净偏差率")
 ACTUAL_COLS = ("数量-实际", "实际")
 QUOTA_COLS = ("数量-定额", "定额")
 # 与 stats_cards 改造前的探测顺序一致：先找标记列，再找替代料组列
@@ -167,6 +180,14 @@ def _first_col(df, candidates):
     return next((c for c in candidates if c in cols), None)
 
 
+def _parse_rate(raw):
+    """一列偏差率 → float（NaN 记 0）：数值列原样转，字符串列先剥 % 和空白。"""
+    if pd.api.types.is_numeric_dtype(raw):
+        return pd.to_numeric(raw, errors="coerce").fillna(0.0)
+    s = raw.astype(str).str.replace("%", "", regex=False).str.strip()
+    return pd.to_numeric(s, errors="coerce").fillna(0.0)
+
+
 def rate_series(df, col=None):
     """偏差率列 → float Series（NaN 记 0）。
 
@@ -178,11 +199,7 @@ def rate_series(df, col=None):
     col = col or _first_col(df, RATE_COLS)
     if col is None:
         return None
-    raw = df[col]
-    if pd.api.types.is_numeric_dtype(raw):
-        return pd.to_numeric(raw, errors="coerce").fillna(0.0)
-    s = raw.astype(str).str.replace("%", "", regex=False).str.strip()
-    return pd.to_numeric(s, errors="coerce").fillna(0.0)
+    return _parse_rate(df[col])
 
 
 def unfed_mask(df):
@@ -210,21 +227,52 @@ def substitute_mask(df):
     return None
 
 
+def _net_judged_mask(df):
+    """按组净偏差率判预警的行（替代料行且表里有净偏差率列）；条件不具备时返回 None。"""
+    if _first_col(df, NET_RATE_COLS) is None:
+        return None
+    return substitute_mask(df)
+
+
+def effective_rate_series(df):
+    """判预警时每一行该用的偏差率（v44.34）：替代料行 → 组净偏差率，其余 → 原始偏差率。
+
+    口径见模块头「替代料口径」。缺「净偏差率」列（裁过列的看板子表 / 旧数据）或缺
+    替代料标记列时，全部退回原始偏差率（即 v44.34 之前的口径）；连原始偏差率列都
+    没有 → None（无从判断）。
+    """
+    rates = rate_series(df)
+    if rates is None:
+        return None
+    judged = _net_judged_mask(df)
+    if judged is None:
+        return rates
+    net = _parse_rate(df[_first_col(df, NET_RATE_COLS)])
+    return rates.where(~judged, net)
+
+
 # ------------------------------------------------------------------ 判据（唯一真源）
 def dev_alert_mask(df, cfg=None):
     """偏差率预警掩码：主表橙色高亮 / 颜色筛选 / 预警看板 / KPI 卡片共用这一条。
 
+    v44.34：替代料行按组净偏差率判（effective_rate_series），其余行按原始偏差率。
     列缺失时保守返回全 False（与改造前一致：没有偏差率列就哪儿都不该亮）。
     """
     cfg = cfg or get_thresholds()
     if df is None or getattr(df, "empty", True):
         return None
-    rates = rate_series(df)
+    rates = effective_rate_series(df)
     if rates is None:
         return None
     mask = rates.abs() >= cfg["alert_dev_rate_pct"]
     if cfg["exclude_sap_zero_div"]:
-        mask &= (rates - _SAP_CLAMP_PCT).abs() >= _EPS
+        # 除零钳位假值只可能出在原始偏差率上（定额=0 被 SAP 钳成 +100%）；
+        # 替代料行用的是组净偏差率，恰好等于 100% 也是真偏差，不套这条。
+        clamp_bad = (rates - _SAP_CLAMP_PCT).abs() < _EPS
+        judged = _net_judged_mask(df)
+        if judged is not None:
+            clamp_bad &= ~judged
+        mask &= ~clamp_bad
     if cfg["exclude_unfed"]:
         unfed = unfed_mask(df)
         if unfed is not None:
