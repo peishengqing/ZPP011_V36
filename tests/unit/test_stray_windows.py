@@ -367,7 +367,6 @@ _ENTRY_POINTS = [
     ("单位汇总", lambda w, df: w._show_unit_summary()),
     ("筛选解释器", lambda w, df: w._open_filter_explainer()),
     ("隔离区", lambda w, df: w._open_quarantine_dialog()),
-    ("AI 审核结果", lambda w, df: w._open_ai_audit_result_dialog()),
     ("自动隔离规则", lambda w, df: w._open_auto_quarantine_rule_dialog()),
     ("规则中心", lambda w, df: w._open_rule_center(0)),
     ("列顺序", lambda w, df: w._open_column_order_dialog()),

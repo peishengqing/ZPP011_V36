@@ -64,11 +64,16 @@ class MenuBarComponent:
 
         # 审核菜单
         audit_menu = menubar.addMenu("审核")
-        ai_action = QAction("AI 审核", self.mw)
-        ai_action.triggered.connect(
-            lambda: self.mw.audit_controller.run_ai_audit(self.mw.view_model.df)
-        )
-        audit_menu.addAction(ai_action)
+        # v44.40：取消「AI 审核」入口（裴哥 2026-12-12「直接把ai审核给他取消了」）。
+        # 该按钮实际只跑本地规则分级、从不调用模型（ai_client 未接），名字却叫 AI；
+        # 日常已由「自动隔离区 + 自动已读 + 手动已读/移入隔离区」覆盖。
+        # 只下掉入口：audit_controller / AIAuditWorker / 证据三表 / 4 列全部保留，
+        # 历史 6494 行审核结果与 3 万条归因照常在各看板显示。
+        # 原接线（保留备查）：
+        #   ai_action = QAction("AI 审核", self.mw)
+        #   ai_action.triggered.connect(
+        #       lambda: self.mw.audit_controller.run_ai_audit(self.mw.view_model.df))
+        #   audit_menu.addAction(ai_action)
 
         mark_read_action = QAction("批量标记已读", self.mw)
         mark_read_action.triggered.connect(

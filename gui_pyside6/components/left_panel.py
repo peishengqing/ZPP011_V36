@@ -62,8 +62,12 @@ class LeftPanelComponent:
                   clicked=self._open_quarantine)
         self._nav(sec, "替代料配对", "exchange", badge="alt",
                   body=self._build_alternative_materials)
-        self._nav(sec, "AI审核结果", "sparkles",
-                  clicked=self._open_ai_audit_result)
+        # v44.40：取消「AI审核结果」导航（裴哥 2026-12-12「直接把ai审核给他取消了」）。
+        # 同「审核」菜单的 AI 入口一起下掉；结果弹窗方法保留，历史数据仍能在偏差率
+        # 预警看板的「审核结果/归因/建议动作」列里看到。
+        # 原接线（保留备查）：
+        #   self._nav(sec, "AI审核结果", "sparkles",
+        #             clicked=self._open_ai_audit_result)
 
         sec = self._add_section(lay, "快捷入口")
         self._nav(sec, "数据源", "folder-open", body=self._build_file_selection)
