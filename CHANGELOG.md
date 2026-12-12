@@ -4,6 +4,24 @@
 
 ---
 
+## v44.31 — 修复：未读概览数字不实时/回跳（主表两份数据分叉根治）
+
+**发布日期：2026-12-12**
+
+- **报障**（裴哥 2026-12-12）：未读概览没有实时更新。
+- **根因**：主表存在两份数据——`source_model`（实际显示）与 `view_model.df`。标记已读的两类管道各改各的：
+  - A 类（`mark_rows_read_by_ids` / 变动提醒弹窗 `_sync_main_read_status` / `audit_controller.batch_mark_read`）：只改 `source_model`，不回写 `view_model.df`；
+  - B 类（替代料/偏差率预警看板的 `_sync_main_df`）：读 `view_model.df`、改完整表 `setDataFrame` 推回 `source_model`。
+
+  offscreen 探针实测：A 标 5 行后 B 一推，A 的标记被旧副本整体冲掉——概览数字回跳/不实时。这正是 `_get_master_df` 注释里记载过的「两份分叉」隐患的写入侧。
+- **改动**（两端堵口）：
+  1. A 类三处标记后同步回写 `view_model.df`；
+  2. B 类两处（`alert_dialog` / `deviation_warning_dialog` 的 `_sync_main_df`）改读唯一权威副本 `_get_master_df()`（source_model 优先）。
+- **新增回归测试**：`tests/unit/test_master_df_sync.py` 2 例——A 标记 → B 推回 → 标记存活 + 弹窗计数就地刷新（含 v44.06 变动提醒掩码排除隔离区行的口径断言）；AI 审核标记 → 看板推回不复活。
+- 验证：py_compile + pyflakes 零新增；相关测试 11 例全过；全量门禁见提交说明。
+
+---
+
 ## v44.30 — 修复：变动提醒把「已提醒未处理」当新变动，重复弹、重复写历史
 
 **发布日期：2026-12-12**

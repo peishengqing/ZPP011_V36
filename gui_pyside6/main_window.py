@@ -1025,6 +1025,8 @@ class MainWindow(QMainWindow):
                 if mask.any():
                     df.loc[mask, '_read'] = 1
                     df.loc[mask, '_read_source'] = 'manual'
+                    # v44.31：同步 view_model.df（两份主表不分叉，理由同 mark_rows_read_by_ids）
+                    self.view_model.df = df
                     self.source_model.setDataFrame(df)
 
             def _mark_selected_read():
@@ -2364,6 +2366,11 @@ class MainWindow(QMainWindow):
         if hit:
             df.loc[mask, '_read'] = 1
             df.loc[mask, '_read_source'] = 'manual'
+            # v44.31：两份主表必须同步落。否则看板式标记（改 view_model.df 后整表
+            # setDataFrame 推回 source_model）会把本次标记整体冲掉——表现为
+            # 「未读概览数字回跳/不实时」（探针实测：A 管道标 5 行后，B 管道一推，
+            # A 的标记全部消失）。
+            self.view_model.df = df
             if self.source_model:
                 self.source_model.setDataFrame(df)
         cb = getattr(self, '_on_manual_marked', None)

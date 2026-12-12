@@ -143,6 +143,11 @@ class AuditController(QObject):
                                          snapshot_net_qty=snapshot_net_for(df, data_id))
 
             source_model.setDataFrame(df)
+            # v44.31：同步回 view_model.df——否则看板式标记（读 view_model.df 旧副本
+            # 再整表推回 source_model）会把本次 AI/审核标记冲掉（主表两份数据分叉）
+            _mw = self.parent()
+            if _mw is not None and hasattr(_mw, 'view_model'):
+                _mw.view_model.df = df
             self.audit_data = df
             self.audit_data_changed.emit(df)
             if is_read:

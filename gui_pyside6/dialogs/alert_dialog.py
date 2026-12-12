@@ -1089,7 +1089,11 @@ class AlertDialog(QDialog):
         落盘与 UI 重建由调用方在循环外统一做一次。
         返回 (success, already_status, fingerprint)
         """
-        main_df = self.main_window.view_model.df
+        # v44.31：读唯一权威副本（source_model 优先）。旧实现读 view_model.df——
+        # 它在其他标记路径（mark_rows_read_by_ids / _sync_main_read_status）之后可能
+        # 是旧副本，_refresh_main_table_once 把它整表推回 source_model 时会把
+        # 别处刚打的已读冲掉，未读概览数字随之回跳/不实时。
+        main_df = self.main_window._get_master_df()
         if main_df is None:
             return False, False, ''
 

@@ -1636,7 +1636,10 @@ class DeviationWarningDialog(QDialog):
         落盘与 UI 重建由调用方在循环外统一做一次。
         返回 (success, already_status, fingerprint)
         """
-        main_df = self.main_window.view_model.df
+        # v44.31：读唯一权威副本（source_model 优先），与 alert_dialog 同款修复——
+        # 旧实现读 view_model.df 旧副本再整表推回，会把别处刚打的已读冲掉，
+        # 未读概览数字随之回跳/不实时
+        main_df = self.main_window._get_master_df()
         if main_df is None:
             return False, False, ''
 
