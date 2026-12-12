@@ -686,6 +686,92 @@ class MainWindow(QMainWindow):
         else:
             self.log(msg, level)
 
+    @staticmethod
+    def _audit_change_record(change):
+        """把一条变动记录（get_audit_changes 的返回项）还原成主表行的定位信息。
+
+        data_id 就是主表那一行的 data_id：四段式「工厂|订单日期|流程订单|物料编码」
+        （没有「工厂」列的老数据是三段式「订单日期|流程订单|物料编码」）。
+        v44.36 之前弹窗双击是拿表格里的「日期|流程订单|物料编码」拼回去找主表，
+        四段式下永远对不上 → 每次都提示「主表中未找到该记录」，跳转形同虚设。
+        """
+        change = change or {}
+        did = str(change.get('data_id', '') or '')
+        rec = {'data_id': did}
+        parts = did.split('|')
+        if len(parts) >= 3:
+            rec['流程订单'] = parts[-2]
+            rec['物料编码'] = parts[-1]
+            if len(parts) >= 4:
+                rec['工厂'] = parts[-4]
+        name = str(change.get('material_name', '') or '').strip()
+        if name and name.lower() not in ('nan', 'none'):
+            rec['物料名称'] = name
+        return rec
+
+    def _jump_audit_change_to_main(self, change, parent=None):
+        """变动提醒 → 主表：定位该行，联动钻取到「该订单的该物料」，并把这一行选中。
+
+        与其它看板双击走同一条链路（locate_row + _apply_link_drilldown，横幅可清除）。
+        多兜两处，保证跳过去一定看得见这一行：
+        · 联动前挂着的「未读/已读」筛选会挡住它时，本次联动放开（同车间下钻的做法）；
+        · 仍被别的条件挡住时，只按订单 + 工厂 + 物料重建筛选。
+        联动会重筛主表、冲掉选区，所以筛选落定后再把这一行选中。
+        """
+        from gui_pyside6.utils.locate import locate_row
+        record = self._audit_change_record(change)
+        did = record.get('data_id', '')
+        if not did:
+            toast("该变动记录没有数据标识，无法定位到主表", level="warning", parent=parent)
+            return False
+        if not locate_row(self, record, parent=parent):
+            return False
+        try:
+            cur = self.proxy_model.getCustomFilters() or {}
+            drop = () if cur.get('_read_status') in (None, '', '全部') else ('_read_status',)
+        except Exception:
+            drop = ()
+        self._apply_link_drilldown(record, "变动提醒", drop_keys=drop)
+        if not self._main_row_visible_for_data_id(did):
+            keys = {"_process_order": record.get('流程订单', '')}
+            if record.get('工厂'):
+                keys['工厂'] = record['工厂']
+            mat_key, _mat_label = self._link_material_condition(record)
+            if mat_key:
+                keys.update(mat_key)
+            self._apply_focus_filters(keys, "订单 %s · 变动提醒" % keys["_process_order"],
+                                      replace=True, base={})
+        if self._main_row_visible_for_data_id(did):
+            self._locate_row_in_main_table(did, silent=True)
+        return True
+
+    def _show_full_order_for_audit_change(self, change, parent=None):
+        """变动提醒 → 完整订单：该条记录所在流程订单的全部物料行。
+
+        数据取全量主表里该工厂的那一片（data_controller.live_full_df），不受主表
+        当前视图与筛选影响；变动提醒弹窗不关闭，看完还能接着处理下一条。
+        """
+        record = self._audit_change_record(change)
+        order_key = str(record.get('流程订单', '') or '').strip()
+        if not order_key:
+            QMessageBox.information(parent or self, "完整订单",
+                                    "该记录没有流程订单号，无法显示完整订单。")
+            return False
+        df = None
+        try:
+            df = self.data_controller.live_full_df()
+        except Exception:
+            df = None
+        if df is None or getattr(df, 'empty', True):
+            df = self.source_model.getDataFrame() if self.source_model else getattr(self.view_model, 'df', None)
+        fac = record.get('工厂', '')
+        if df is not None and fac and '工厂' in getattr(df, 'columns', []):
+            df = df[df['工厂'].astype(str) == fac]
+        from gui_pyside6.dialogs.full_order_dialog import FullOrderDialog
+        FullOrderDialog(order_key, record.get('物料编码', ''), df,
+                        target_name=record.get('物料名称', ''), parent=parent or self).exec()
+        return True
+
     def _show_audit_changes_dialog(self):
         # 防重入：延迟触发期间若弹窗已开，跳过（避免堆叠多个模态框导致崩溃）
         if getattr(self, '_audit_changes_dialog_open', False):
@@ -729,7 +815,7 @@ class MainWindow(QMainWindow):
             layout.addLayout(tool_bar)
 
             extra = f"（仅显示前 {display_len} 条，共 {count} 条；导出按钮可导出全部）" if count > display_len else ""
-            tip = QLabel(f"发现 {count} 条已审核记录的实际数量/备注原因/产量/净偏差数量发生变动，已强制设为'未读'。\n（表格可排序/筛选/搜索，右键复制单元格或整行，双击定位到主表对应行；旧值列显示\"(无旧值)\"表示该记录无基线快照或为首次录入，属数据缺失而非故障）{extra}")
+            tip = QLabel(f"发现 {count} 条已审核记录的实际数量/备注原因/产量/净偏差数量发生变动，已强制设为'未读'。\n（表格可排序/筛选/搜索；双击或右键「定位到主表对应行」跳到主表该行，「显示完整订单」查看该流程订单下全部物料；旧值列显示\"(无旧值)\"表示该记录无基线快照或为首次录入，属数据缺失而非故障）{extra}")
             tip.setWordWrap(True)
             layout.addWidget(tip)
 
@@ -907,15 +993,40 @@ class MainWindow(QMainWindow):
                 QApplication.clipboard().setText('\t'.join(vals))
                 toast("已复制整行", parent=dlg)
 
+            def _current_change(idx=None):
+                """某一行对应的变动记录。idx 给了就用它（右键点的那一格），否则取当前行
+                （点击 / 方向键移到的行）；当前行被搜索隐藏时退到首个可见行。"""
+                r = idx.row() if (idx is not None and idx.isValid()) else table.currentRow()
+                if r < 0 or table.isRowHidden(r):
+                    r = next((i for i in range(table.rowCount()) if not table.isRowHidden(i)), -1)
+                if r < 0:
+                    return None
+                ud = table.item(r, 0).data(Qt.UserRole)
+                return remaining[ud] if isinstance(ud, int) and 0 <= ud < len(remaining) else None
+
+            def _show_full_order(idx=None):
+                c = _current_change(idx)
+                if c is not None:
+                    self._show_full_order_for_audit_change(c, parent=dlg)
+
             def _on_context(pos):
                 _ctx_index[0] = table.indexAt(pos)
                 menu = QMenu()
+                a_full = menu.addAction("显示完整订单")
+                a_jump = menu.addAction("定位到主表对应行")
+                menu.addSeparator()
                 a_cell = menu.addAction("复制单元格")
                 a_row = menu.addAction("复制整行")
                 menu.addSeparator()
                 a_mark_read = menu.addAction("标记为已读（选中行）")
                 act = menu.exec_(table.viewport().mapToGlobal(pos))
-                if act == a_cell:
+                if act == a_full:
+                    _show_full_order(table.indexAt(pos))
+                elif act == a_jump:
+                    c = _current_change(table.indexAt(pos))
+                    if c is not None and self._jump_audit_change_to_main(c, parent=dlg):
+                        dlg.accept()
+                elif act == a_cell:
                     _copy_cell()
                 elif act == a_row:
                     _copy_row()
@@ -942,25 +1053,27 @@ class MainWindow(QMainWindow):
             search_edit.textChanged.connect(_apply_filter)
             field_combo.currentTextChanged.connect(_apply_filter)
 
-            # 双击定位到主表对应行（按当前行单元格重建 data_id，排序后仍正确）
+            # 双击 → 主表：定位该行并联动钻取到该订单（v44.36）。记录取 UserRole 存的
+            # remaining 索引（排序 / 部分标记已读后仍对得上），里面的 data_id 是完整的四段式。
             def _on_double(idx):
                 r = idx.row()
                 if r < 0:
                     return
-                d = table.item(r, 0).text()
-                o = table.item(r, 2).text()
-                m = table.item(r, 3).text()
-                did = '|'.join([d, o, m])
-                if self._locate_row_in_main_table(did):
+                ud = table.item(r, 0).data(Qt.UserRole)
+                if not (isinstance(ud, int) and 0 <= ud < len(remaining)):
+                    return
+                if self._jump_audit_change_to_main(remaining[ud], parent=dlg):
                     dlg.accept()
 
             table.doubleClicked.connect(_on_double)
 
             btn_box = QDialogButtonBox(dlg)
+            full_order_btn = QPushButton("显示完整订单")
             export_btn = QPushButton("导出Excel并打开")
             mark_sel_btn = QPushButton("选中标记为已读")
             mark_read_btn = QPushButton("全部标记为已读（不再提醒）")
             ok_btn = QPushButton("确定")
+            btn_box.addButton(full_order_btn, QDialogButtonBox.ActionRole)
             btn_box.addButton(export_btn, QDialogButtonBox.ActionRole)
             btn_box.addButton(mark_sel_btn, QDialogButtonBox.ActionRole)
             btn_box.addButton(mark_read_btn, QDialogButtonBox.ActionRole)
@@ -1099,6 +1212,8 @@ class MainWindow(QMainWindow):
                 except Exception as e:
                     QMessageBox.warning(dlg, "标记失败", f"标记已读失败：{e}")
 
+            # clicked 会带一个 checked 布尔进来，不能让它被当成右键那个 idx
+            full_order_btn.clicked.connect(lambda _checked=False: _show_full_order())
             export_btn.clicked.connect(_export)
             mark_sel_btn.clicked.connect(_mark_selected_read)
             mark_read_btn.clicked.connect(_mark_all_read)
@@ -2504,9 +2619,13 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ #
     # 看板 → 主表 联动钻取（可撤销）
     # ------------------------------------------------------------------ #
-    def _apply_link_drilldown(self, record, source_label):
+    def _apply_link_drilldown(self, record, source_label, drop_keys=()):
         """看板行定位后：主表叠加「流程订单 + 物料 + 工厂上下文」筛选钻取到该条，"""
-        """并显示联动横幅；清除按钮恢复联动前快照。联动失败不影响定位本身。"""
+        """并显示联动横幅；清除按钮恢复联动前快照。联动失败不影响定位本身。
+
+        drop_keys：合并前从联动前条件里剔除的键（如 ('_read_status',)），给「跳过去
+        必须看得见这一行」的调用方（变动提醒）用；缺省不剔除，其它看板行为不变。
+        """
         if self.proxy_model is None or record is None:
             return
         try:
@@ -2557,7 +2676,7 @@ class MainWindow(QMainWindow):
         label = "订单 %s · %s" % (order_text, source_label)
         if mat_label:
             label += " · " + mat_label
-        self._apply_focus_filters(keys, label)
+        self._apply_focus_filters(keys, label, drop_keys=drop_keys)
 
         # v43.150：叠加物料条件后若一行都没命中（编码异常 / 列缺失 / 名称有前后差异），
         # 自动回退到纯订单过滤，绝不给用户一张空表。
@@ -2571,7 +2690,8 @@ class MainWindow(QMainWindow):
                 label_fb += " · " + mat_label
             # base=pre_base：以本次联动前的条件为基底重建，
             # 否则刚失败的 _material_code 仍留在条件里，回退后依旧 0 行。
-            self._apply_focus_filters(fallback, label_fb, replace=True, base=pre_base)
+            self._apply_focus_filters(fallback, label_fb, replace=True, base=pre_base,
+                                      drop_keys=drop_keys)
 
     @staticmethod
     def _link_material_condition(record):
