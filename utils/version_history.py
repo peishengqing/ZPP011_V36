@@ -14,29 +14,33 @@ AUTHOR = "裴盛清"
 # 版本列表：最新版本在索引 0
 VERSION_HISTORY = [
         {
-            "version": "v44.31",
+            "version": "v44.33",
             "date": "2026-12-12",
             "features": (
-                "修复：未读概览数字不实时/回跳——主表两份数据分叉根治。\n"
-                "【报障】裴哥 2026-12-12：未读概览没有实时更新。\n"
-                "【根因】主表存在两份数据：source_model（实际显示）与\n"
-                "view_model.df，标记已读的两类管道各改各的：A 类\n"
-                "（mark_rows_read_by_ids / 变动提醒弹窗 _sync_main_read_status /\n"
-                "audit_controller）只改 source_model 不回写 view_model.df；B 类\n"
-                "（替代料/偏差率预警看板的 _sync_main_df）读 view_model.df 改完\n"
-                "整表 setDataFrame 推回 source_model。offscreen 探针实测：A 标\n"
-                "5 行后 B 一推，A 的标记被旧副本整体冲掉——概览数字回跳/不实时。\n"
-                "这正是 _get_master_df 注释里记载过的「两份分叉」隐患的写入侧。\n"
-                "【改动】两端堵口：1) A 类三处标记后同步回写 view_model.df\n"
-                "（mark_rows_read_by_ids / _sync_main_read_status /\n"
-                "audit_controller.batch_mark_read）；2) B 类两处（alert_dialog /\n"
-                "deviation_warning_dialog 的 _sync_main_df）改读唯一权威副本\n"
-                "_get_master_df()（source_model 优先）。\n"
-                "【新增回归测试】tests/unit/test_master_df_sync.py 2 例：\n"
-                "A 标记→B 推回→标记存活 + 弹窗计数就地刷新（含 v44.06 变动\n"
-                "提醒掩码排除隔离区行的口径断言）；AI 审核标记→看板推回不复活。\n"
-                "验证：py_compile+pyflakes 零新增；相关测试 11 例全过；全量门禁\n"
-                "见提交说明。"
+                "修复：添加为替代料后「不会重算」——切工厂把重算结果打回旧快照。\n"
+                "【报障】裴哥 2026-12-12：添加为替代料后不会重算。\n"
+                "【取证】12:31:58 配对落盘、主表已算出净偏差（212.46/是）；\n"
+                "12:33:38 切了一次工厂（config/ui_state.json 被改写），随后\n"
+                "两行被打回添加前的 -1043.21 / 1255.67 / 否。\n"
+                "【根因】analysis_controller.factory_data 是「分析完成那一刻」\n"
+                "按工厂切好的快照：替代料重算只改主表当前这一片、不回写缓存；\n"
+                "切工厂又从缓存回填主表 → 刚算好的结果被旧快照覆盖。连带两处：\n"
+                "看着单厂视图加配对，其他厂的订单根本没重算；快照切在自动已读\n"
+                "之前，之后落在主表上的已读标记切一次工厂即丢失。\n"
+                "【改动】主表那一份数据永远是它所显示范围的最新状态：\n"
+                "1) data_controller 新增 _sync_factory_cache / live_full_df /\n"
+                "commit_full_df，切工厂前先把主表写回缓存；2) 替代料重算一律\n"
+                "按全量算，算完按工厂重新切分缓存（空配对分支同）；3) 分析收尾\n"
+                "整份铺主表时置 _view_factory=None，收尾切厂以它为准重新切分。\n"
+                "切工厂本身仍不做任何规则重算（v44.05 口径不变）。\n"
+                "【新增回归测试】tests/unit/test_factory_cache_sync.py 8 例\n"
+                "（先红后绿：修复前即失败，修复后全过）。\n"
+                "【验证】真实数据探针（7212 行）：添加后切「全部/食品厂/饮料厂」\n"
+                "两行均保持 212.46/是，已读标记不再丢；py_compile+pyflakes 相对\n"
+                "基线零新增；沙箱全量门禁 EXIT=0。\n"
+                "【顺带纠正】v44.32 条目此前误排在 v44.31 之后，VERSION_HISTORY[0]\n"
+                "实为 v44.31（标题栏/审核证据记的版本号因此停在 v44.31）；本次\n"
+                "起恢复「最新在索引 0」。\n"
             ),
         },
         {
@@ -60,6 +64,35 @@ VERSION_HISTORY = [
                 "GUI 冒烟（offscreen 16 项）端到端 PASS。\n"
                 "验证：在沙箱干净克隆中跑完整门禁 EXIT=0，942 passed 全绿，修复前后未\n"
                 "破坏既有行为。\n"
+                "【补记】提交 ed2be31 时本条目漏了收尾引号，version_history.py 语法\n"
+                "报错、程序启动即崩；392aa4a 已修正（当时门禁跑在写本条目之前，\n"
+                "并未覆盖到这个错误）。\n"
+            ),
+        },
+        {
+            "version": "v44.31",
+            "date": "2026-12-12",
+            "features": (
+                "修复：未读概览数字不实时/回跳——主表两份数据分叉根治。\n"
+                "【报障】裴哥 2026-12-12：未读概览没有实时更新。\n"
+                "【根因】主表存在两份数据：source_model（实际显示）与\n"
+                "view_model.df，标记已读的两类管道各改各的：A 类\n"
+                "（mark_rows_read_by_ids / 变动提醒弹窗 _sync_main_read_status /\n"
+                "audit_controller）只改 source_model 不回写 view_model.df；B 类\n"
+                "（替代料/偏差率预警看板的 _sync_main_df）读 view_model.df 改完\n"
+                "整表 setDataFrame 推回 source_model。offscreen 探针实测：A 标\n"
+                "5 行后 B 一推，A 的标记被旧副本整体冲掉——概览数字回跳/不实时。\n"
+                "这正是 _get_master_df 注释里记载过的「两份分叉」隐患的写入侧。\n"
+                "【改动】两端堵口：1) A 类三处标记后同步回写 view_model.df\n"
+                "（mark_rows_read_by_ids / _sync_main_read_status /\n"
+                "audit_controller.batch_mark_read）；2) B 类两处（alert_dialog /\n"
+                "deviation_warning_dialog 的 _sync_main_df）改读唯一权威副本\n"
+                "_get_master_df()（source_model 优先）。\n"
+                "【新增回归测试】tests/unit/test_master_df_sync.py 2 例：\n"
+                "A 标记→B 推回→标记存活 + 弹窗计数就地刷新（含 v44.06 变动\n"
+                "提醒掩码排除隔离区行的口径断言）；AI 审核标记→看板推回不复活。\n"
+                "验证：py_compile+pyflakes 零新增；相关测试 11 例全过；全量门禁\n"
+                "见提交说明。"
             ),
         },
         {

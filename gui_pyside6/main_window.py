@@ -172,6 +172,10 @@ class MainWindow(QMainWindow):
         self.analysis_output_path = None
         self.config_manager = ConfigManager()
         self._analysis_params = {}
+        # v44.33：主表当前显示的是哪一片——'全部' / 某个工厂名 / None（刚分析完、
+        # 整份 processed_df 铺在主表上，还没进过工厂视图）。切工厂前据此把主表这一份
+        # 最新数据写回 analysis_controller.factory_data，避免从分析时的旧快照回填。
+        self._view_factory = None
         self._full_analysis_cache_path = None
         self._cache_worker = None
         self._full_report_worker = None
@@ -1310,6 +1314,11 @@ class MainWindow(QMainWindow):
             QApplication.processEvents()
             self._schedule_unread_summary()
             self.view_model.df = processed_df
+            # v44.33：此刻铺在主表上的是整份 processed_df（已含自动已读/隔离对账），
+            # 不是某个厂的切片。下方收尾的 _on_factory_changed 会以它为准重新切分
+            # 按工厂缓存——旧实现直接用 _on_finished 里自动已读**之前**切的快照，
+            # 上次看的是单厂时，规则刚打的已读标记一进主表就没了。
+            self._view_factory = None
             # v43.281：已读计数改为「从主表实时统计」后，分析完成必须刷一次——
             # 旧实现只在本次新标记>0 时才刷，从数据库恢复的历史已读永远不上标签。
             # 必须在 view_model.df 赋值之后（统计读的就是它）。

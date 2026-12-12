@@ -540,8 +540,29 @@ class ExportController(QObject):
                               friendly_error(save_path, e), exc=e)
             parent.log(f"导出失败: {e}", "error")
 
+    def _recalc_base_df(self, parent):
+        """重算的输入：全量数据（v44.33）。主表是单厂切片时补齐其他厂。"""
+        dc = getattr(parent, 'data_controller', None)
+        if hasattr(dc, 'live_full_df'):
+            return dc.live_full_df()
+        return parent.view_model.df
+
+    def _commit_recalc_df(self, parent, full_df):
+        """重算结果落回按工厂缓存，返回主表应显示的那一片（v44.33）。"""
+        dc = getattr(parent, 'data_controller', None)
+        if hasattr(dc, 'commit_full_df'):
+            return dc.commit_full_df(full_df)
+        return full_df
+
     def recalculate_net_offset(self, silent=False):
-        """重算净偏差（v43.312 自 MainWindow._recalculate_net_offset 迁入）"""
+        """重算净偏差（v43.312 自 MainWindow._recalculate_net_offset 迁入）
+
+        v44.33：重算对象从「主表当前这一片」改为**全量数据**，结果再按工厂重新切分缓存。
+        此前只算主表当前显示的那一片，且不回写 analysis_controller.factory_data：
+          · 看着单厂视图加配对，其他厂订单里的同一组料根本没重算；
+          · 切一次工厂就从分析时的快照回填，刚算好的结果被打回「否」
+            （裴哥 2026-12-12 报障「添加为替代料后不会重算」）。
+        """
         parent = getattr(self, 'parent', None)
         if parent is None:
             return
@@ -552,13 +573,14 @@ class ExportController(QObject):
             return
         from analysis.net_offset import apply_net_offset
         alt_pairs = parent.alt_controller.get_pairs()
+        base_df = self._recalc_base_df(parent)
         if not alt_pairs:
             if not silent:
                 message_box.info(
                     parent, "已经没有替代料配对",
                     "净偏差退回原始偏差数量，替代料一栏全部标「否」。"
                     "想恢复算法就去「替代料配对」里重新导入。")
-            df = df.copy()
+            df = base_df.copy()
             df["净偏差数量"] = df.get("偏差数量", 0)
             df["是否替代料"] = "否"
             # v43.240 修复：净偏差重算不改变被变更检测比对的「实际数量/备注原因/产量」，
@@ -571,9 +593,9 @@ class ExportController(QObject):
                 df = parent.data_service.read_status_service.restore_read_status(
                     df, check_net_change=False)
             parent._schedule_unread_summary()
-            parent.view_model.df = df
+            parent.view_model.df = self._commit_recalc_df(parent, df)
             if parent.source_model is not None:
-                parent.source_model.setDataFrame(df)
+                parent.source_model.setDataFrame(parent.view_model.df)
                 parent._apply_column_visibility_by_name()
                 parent.proxy_model.invalidate()
             parent._on_view_model_data_changed()
@@ -582,7 +604,7 @@ class ExportController(QObject):
                 parent.statusBar().showMessage("净偏差已重置为原始值", 2000)
             return
         try:
-            new_df = apply_net_offset(df, alt_pairs, group_key=["订单日期", "流程订单"])
+            new_df = apply_net_offset(base_df, alt_pairs, group_key=["订单日期", "流程订单"])
             # v43.240 修复：与空配对分支同理，重算后从 DB 重新对账已读状态，
             # 避免把「变动提醒-全设为已读」标好的 _read=1 覆盖回 0（清空替代料看板→变动提醒又变未读）。
             # v44.21：重算只改净偏差列（替代料抵扣的算法输出，非用户改动），
@@ -591,9 +613,9 @@ class ExportController(QObject):
                 new_df = parent.data_service.read_status_service.restore_read_status(
                     new_df, check_net_change=False)
             parent._schedule_unread_summary()
-            parent.view_model.df = new_df
+            parent.view_model.df = self._commit_recalc_df(parent, new_df)
             if parent.source_model is not None:
-                parent.source_model.setDataFrame(new_df)
+                parent.source_model.setDataFrame(parent.view_model.df)
                 parent._apply_column_visibility_by_name()
                 parent.proxy_model.invalidate()
             parent._on_view_model_data_changed()

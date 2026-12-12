@@ -201,10 +201,82 @@ class DataController:
             pass
         return True
 
+    # ------------------- 主表 ↔ 按工厂缓存 的一致性（v44.33） -------------------
+    #
+    # analysis_controller.factory_data 是「分析完成那一刻」按工厂切好的快照，主表
+    # 显示的只是其中一片（或「全部」拼接）。分析之后对主表的就地改动——替代料重算、
+    # 手动/自动已读、隔离——都只落在主表这一份上，快照不跟着变。于是切一次工厂就从
+    # 旧快照回填：加完替代料配对又被打回「否」、已读翻回未读。
+    # （裴哥 2026-12-12 报障「添加为替代料后不会重算」：12:31:58 添加成功且主表
+    #   已算出净偏差，12:33:38 切了一次工厂，随即被打回添加前的值。）
+    #
+    # 口径：主表这一份数据永远是它所显示范围（全部或某厂）的最新状态；切工厂前先把它
+    # 写回缓存，需要全量时再由缓存里各厂切片拼出来。这里只搬数据，不做任何规则重算
+    # （v44.05：切厂 = 换视图）。
+
+    def _sync_factory_cache(self):
+        """切工厂前：把主表当前显示的数据同步进按工厂缓存。"""
+        mw = self.mw
+        cache = getattr(getattr(mw, "analysis_controller", None), "factory_data", None)
+        if not cache:
+            return
+        live = mw._get_master_df()
+        if live is None or live.empty:
+            return
+        try:
+            factories, _ = mw.data_service.get_combined_factory_data(live)
+        except Exception as e:
+            mw.log(f"切工厂前同步按工厂缓存失败（本次仍按缓存切换）: {e}", "warning")
+            return
+        prev = getattr(mw, "_view_factory", None)
+        if prev is None or prev == "全部":
+            # live 是全量：缓存整体以它为准——某个厂的行在主表被删光时，
+            # 它的旧切片不能留在缓存里等着「复活」。
+            cache.clear()
+            cache.update(factories)
+            if prev == "全部" or not factories:
+                cache["全部"] = live      # 它本身就是全量，原样留着（行序不变）
+        else:
+            # live 只是某个厂的切片：只会命中并替换它自己那一片
+            cache.update(factories)
+            cache.pop("全部", None)       # 拼接结果已过期，下次进「全部」时重新拼
+
+    def live_full_df(self):
+        """当前全量数据（各行都是最新状态）。
+
+        主表显示「全部」时即主表这一份；显示单厂切片时，用缓存里其他厂的切片补齐。
+        行序 = 缓存里各厂切片的先后，与切到「全部」时现场拼接出来的顺序一致。
+        """
+        mw = self.mw
+        live = mw._get_master_df()
+        cache = getattr(getattr(mw, "analysis_controller", None), "factory_data", None) or {}
+        viewed = getattr(mw, "_view_factory", None)
+        if viewed is None or viewed == "全部" or viewed not in cache or live is None:
+            return live
+        parts = [live if name == viewed else part
+                 for name, part in cache.items() if name != "全部"]
+        return pd.concat(parts, ignore_index=True)
+
+    def commit_full_df(self, full_df):
+        """全量数据被整体改写后（替代料重算）：按厂重新切分缓存。
+
+        返回主表应显示的那一片；显示「全部」或还没进过工厂视图时就是整份。
+        """
+        mw = self.mw
+        factories, _ = mw.data_service.get_combined_factory_data(full_df)
+        mw.analysis_controller.factory_data = dict(factories)
+        viewed = getattr(mw, "_view_factory", None)
+        if viewed in factories:
+            return factories[viewed]
+        return full_df
+
     def _on_factory_changed(self, factory_name):
         """工厂切换：应用选中工厂的数据到主表（v43.316 真身自 MainWindow 迁入）。"""
         if not factory_name:
             return
+        # v44.33：换视图之前先把主表这一份写回缓存（见上方说明），否则下面取到的
+        # 还是分析完成那一刻的旧快照。
+        self._sync_factory_cache()
         if factory_name == '全部':
             # 显示全部工厂数据
             all_data = self.mw.analysis_controller.factory_data.get('全部')
@@ -248,6 +320,8 @@ class DataController:
             self.mw._update_summary()
             self.mw.filter_panel.update_options(processed_df)
             self.mw.statusBar().showMessage(f"已切换到工厂：{factory_name}", 2000)
+            # v44.33：记下主表现在显示的是哪一片，下次切走时才知道该把哪一片写回缓存
+            self.mw._view_factory = factory_name
             # 记住选择：下次分析完直接回到这个厂（食品/饮料互不相干，少切一次）
             try:
                 from core.factory_context import remember_factory

@@ -4,6 +4,39 @@
 
 ---
 
+## v44.33 — 修复：添加为替代料后「不会重算」——切工厂把重算结果打回旧快照
+
+**发布日期：2026-12-12**
+
+- **报障**（裴哥 2026-12-12）：添加为替代料后不会重算。
+- **取证**：12:31:58 配对落盘且主表已算出净偏差（`10000042 ↔ 10000000` 在订单 300557699 内两行均为 `212.46 / 是`）；12:33:38 切了一次工厂（`config/ui_state.json` 被改写）；随后两行被打回添加前的 `-1043.21 / 1255.67 / 否`。
+- **根因**：`analysis_controller.factory_data` 是「分析完成那一刻」按工厂切好的快照。替代料重算（`recalculate_net_offset`）只改主表当前显示的那一片、不回写缓存；切工厂（`data_controller._on_factory_changed`）又从缓存回填主表——刚算好的结果被旧快照覆盖。同一根因连带两处：
+  - 看着单厂视图加配对，其他厂订单里的同一组料根本没重算；
+  - 快照切在自动已读之前，之后落在主表上的已读标记切一次工厂即丢失。
+- **改动**（口径：主表这一份数据永远是它所显示范围的最新状态）：
+  1. `data_controller` 新增 `_sync_factory_cache` / `live_full_df` / `commit_full_df`，切工厂前先把主表当前这一份写回按工厂缓存；
+  2. 替代料重算一律按**全量**算（主表是单厂切片时补齐其他厂），算完按工厂重新切分缓存（空配对分支同）；
+  3. 分析收尾把整份 `processed_df` 铺到主表时置 `_view_factory = None`，收尾切厂以它为准重新切分缓存。
+
+  切工厂本身仍不做任何规则重算（v44.05「切厂 = 换视图」口径不变）。
+- **新增回归测试**：`tests/unit/test_factory_cache_sync.py` 8 例——加配对后切三个工厂结果不回退、单厂视图加配对覆盖其他厂、删配对各视图一致、「全部」里删光的行不被切厂复活、就地已读标记跨切厂存活、分析收尾的规则标记进单厂视图、重算读全量并回写缓存的契约。先红后绿：修复前即失败，修复后全过。
+- **验证**：真实数据探针（`ZPP011_20261201-20261211.xlsx`，7212 行，真实 MainWindow 走核对弹窗添加流程）——添加后切「全部 / 食品厂 / 饮料厂」，两行均保持 `212.46 / 是`，切厂后已读标记不再丢；py_compile + pyflakes 相对基线零新增；沙箱全量门禁 EXIT=0。
+- **顺带纠正**：v44.32 条目此前误排在 v44.31 之后，`VERSION_HISTORY[0]` 实为 v44.31（窗口标题、标题栏、报告与审核证据记的版本号因此停在 v44.31）；自本次起恢复「最新版本在索引 0」，本文件同步调整为最新在前。
+
+---
+
+## v44.32 — 修复：任务栏刷出大量 ZPP011 小窗口（控件重建泄漏）
+
+**发布日期：2026-12-12**
+
+- **报障**：点击 ZPP011 后小窗口一个叠一个，任务栏 160×28 级小窗口堆满（12 个可见顶层窗口、无 owner）。
+- **根因**：筛选 / 半成品分类 / 参数 / 导入预览等控件在**高频重建**时走 `takeAt→setParent(None)→deleteLater`。`setParent(None)` 立刻让旧控件变成独立顶层窗口（默认标题 ZPP011、进任务栏），`deleteLater()` 延迟到下一事件循环才销毁——每批重建一拍内这批顶层窗口就堆满任务栏；v44.22 已修 filter_panel/semi_content/tag_multi_select/rule_preview_widget，但 `auto_read_rule_dialog`（_clear_params）与 `import_wizard_dialog`（mapping_widgets）残留裸 `deleteLater()` 未一并清理，构成残余泄漏点。
+- **改动**：统一纪律——所有高频重建点改为 `setParent(None) → hide() → deleteLater()`；其余保持 v43.147 / v44.17 原写法。
+- **验证**：py_compile + pyflakes + pytest 全量（942 passed）+ F01 闭合自检 + GUI 冒烟（offscreen 16 项）端到端 PASS；沙箱干净克隆中完整门禁 EXIT=0，修复前后未破坏既有行为。
+- **补记**：提交 `ed2be31` 时本版本的 `version_history.py` 条目漏了收尾引号（未闭合字符串），导致 `main_window` 导入即崩、程序无法启动；`392aa4a` 已修正，并对全树 348 个 `.py` 重新 `py_compile` 确认 0 处语法错误。当时门禁跑在写该条目之前，并未覆盖到这个错误。
+
+---
+
 ## v44.31 — 修复：未读概览数字不实时/回跳（主表两份数据分叉根治）
 
 **发布日期：2026-12-12**
@@ -19,17 +52,6 @@
   2. B 类两处（`alert_dialog` / `deviation_warning_dialog` 的 `_sync_main_df`）改读唯一权威副本 `_get_master_df()`（source_model 优先）。
 - **新增回归测试**：`tests/unit/test_master_df_sync.py` 2 例——A 标记 → B 推回 → 标记存活 + 弹窗计数就地刷新（含 v44.06 变动提醒掩码排除隔离区行的口径断言）；AI 审核标记 → 看板推回不复活。
 - 验证：py_compile + pyflakes 零新增；相关测试 11 例全过；全量门禁见提交说明。
-
----
-
-## v44.32 — 修复：任务栏刷出大量 ZPP011 小窗口（控件重建泄漏）
-
-**发布日期：2026-12-12**
-
-- **报障**：点击 ZPP011 后小窗口一个叠一个，任务栏 160×28 级小窗口堆满（12 个可见顶层窗口、无 owner）。
-- **根因**：筛选 / 半成品分类 / 参数 / 导入预览等控件在**高频重建**时走 `takeAt→setParent(None)→deleteLater`。`setParent(None)` 立刻让旧控件变成独立顶层窗口（默认标题 ZPP011、进任务栏），`deleteLater()` 延迟到下一事件循环才销毁——每批重建一拍内这批顶层窗口就堆满任务栏；v44.22 已修 filter_panel/semi_content/tag_multi_select/rule_preview_widget，但 `auto_read_rule_dialog`（_clear_params）与 `import_wizard_dialog`（mapping_widgets）残留裸 `deleteLater()` 未一并清理，构成残余泄漏点。
-- **改动**：统一纪律——所有高频重建点改为 `setParent(None) → hide() → deleteLater()`；其余保持 v43.147 / v44.17 原写法。
-- **验证**：py_compile + pyflakes + pytest 全量（942 passed）+ F01 闭合自检 + GUI 冒烟（offscreen 16 项）端到端 PASS；沙箱干净克隆中完整门禁 EXIT=0，修复前后未破坏既有行为。
 
 ---
 
