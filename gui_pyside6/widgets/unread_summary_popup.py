@@ -241,7 +241,11 @@ class UnreadSummaryPopup(QWidget):
                 callback()
         except Exception as e:
             self._report_open_failed(label, e)
-        if not self._closed:
+        # v44.35：看板开着期间主窗口已被关掉的话，不再把弹窗显示回来。看板一关 Qt 就
+        # 发出「最后一个窗口已关」并请求退出，这里紧跟着再 show() 一个窗口会让那次
+        # 退出被取消——进程残留、占着单实例锁，再双击启动只闪一下控制台。
+        _owner = self.parent()
+        if not self._closed and (_owner is None or _owner.isVisible()):
             self.show()
             self._move_to_bottom_right()
 

@@ -114,9 +114,10 @@ sys.excepthook = global_exception_hook
 from PySide6.QtWidgets import QApplication, QStyleFactory
 from PySide6.QtGui import QFont
 from PySide6.QtCore import QSettings, QTimer
-from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtNetwork import QLocalServer
 
 from gui_pyside6.main_window import MainWindow
+from utils import app_lifecycle
 
 
 def main():
@@ -145,17 +146,21 @@ def main():
     # ========== 单实例保护 ==========
     # 已有实例在跑：把激活请求发过去，让它提到前台，本进程直接退出。
     # 否则每双击一次就多一个进程、多一扇窗（裴哥实测桌面被几十个窗口铺满）。
-    _lock_name = "ZPP011-single-instance"
-    _sock = QLocalSocket()
-    _sock.connectToServer(_lock_name)
-    if _sock.waitForConnected(300):
-        _sock.write(b"ACTIVATE")
-        _sock.waitForBytesWritten(300)
-        _sock.disconnectFromServer()
+    # v44.35：改为握手。旧实例主窗口已关（关窗后残留的进程）时它回 QUIT 并让位
+    # 退出，本进程接着启动——此前这种残留会让每次双击都只闪一下控制台
+    # （run_pyside6.bat 闪退）。握手与退出逻辑见 utils/app_lifecycle.py。
+    _lock_name = app_lifecycle.lock_name()
+    _existing = app_lifecycle.notify_existing_instance(_lock_name)
+    if _existing in (app_lifecycle.REPLY_KEEP, app_lifecycle.REPLY_NONE):
         return 0
+    if _existing == app_lifecycle.REPLY_QUIT:
+        app_lifecycle.wait_lock_released(_lock_name)
     _server = QLocalServer()
     QLocalServer.removeServer(_lock_name)   # 上次异常退出可能留下残骸
-    _server.listen(_lock_name)
+    if not _server.listen(_lock_name):
+        print(f"[错误] 单实例锁 {_lock_name} 仍被占用：有残留进程没有退出。"
+              "请在任务管理器结束残留的 python.exe / ZPP011 进程后重试。")
+        return 2
     app._single_instance_server = _server  # 保活，避免被回收
 
     win = MainWindow()
@@ -174,18 +179,21 @@ def main():
     else:
         win.showMaximized()
 
-    # 第二个实例发来激活请求：把窗口提到前台（新实例随后自行退出）
-    def _on_new_connection():
-        _c = _server.nextPendingConnection()
-        if _c is not None:
-            _c.waitForReadyRead(300)
-            _c.readAll()
-            _c.disconnectFromServer()
-        if win.isMinimized():
-            win.showNormal()
-        win.raise_()
-        win.activateWindow()
-    _server.newConnection.connect(_on_new_connection)
+    # v44.35：关主窗口 = 进程退出。不再交给 Qt「最后一个窗口关闭」去判断——替代料
+    # 看板等无父窗口弹窗开着时它不会当场退出，之后又可能被撤销，进程残留并占住单实例锁。
+    win.close_accepted.connect(lambda: app_lifecycle.begin_process_exit(app))
+
+    # 第二个实例发来激活请求：主窗口可见就提到前台（新实例随后自行退出）；
+    # 主窗口已关则是残留进程——回话让位，让新实例能启动。
+    def _yield_to_new_instance():
+        # 主窗口已经关过（closeEvent 的收尾都做过了）：存一下窗口几何就立即让位
+        try:
+            _settings.setValue("main_window/geometry", win.saveGeometry())
+            _settings.sync()
+        except Exception:
+            pass
+        os._exit(0)
+    app_lifecycle.install_activation_handler(_server, win, _yield_to_new_instance)
 
     # 初始界面最大化（v43.288 恢复 v43.26 硬兜底链，v43.286 误砍成单一 QTimer 致潜在回归）：
     # Qt 完成初始布局约 50-150ms 后可能把窗口修正到 sizeHint（如 1833x851）→ 显示为"正常窗口"。

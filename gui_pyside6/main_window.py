@@ -22,7 +22,9 @@ from PySide6.QtWidgets import (
     QToolButton,
     QTreeWidget, QTreeWidgetItem,      # v43.165 半成品分类树
 )
-from PySide6.QtCore import Qt, QPoint, QTimer, QItemSelection, QItemSelectionModel, QModelIndex
+from PySide6.QtCore import (
+    Qt, QPoint, QTimer, QItemSelection, QItemSelectionModel, QModelIndex, Signal,
+)
 from PySide6.QtGui import QFont, QFontMetrics, QShortcut, QKeySequence, QAction
 
 # 导入组件
@@ -158,6 +160,13 @@ def _open_file(filepath):
 
 class MainWindow(QMainWindow):
     """ZPP011 主窗口 — 暗色主题"""
+
+    # v44.35：closeEvent 走完且被接受时发出。主窗口关了 = 程序该退出，但替代料看板 /
+    # 偏差率预警弹窗是无父窗口的独立窗口：它们还开着时关主窗口，Qt 不会当场退出，
+    # 之后看板一关、未读概览又把自己显示回来，那次退出还会被取消——进程残留，占着
+    # 单实例锁。退出进程由启动入口接到本信号后直接负责
+    # （见 utils/app_lifecycle.begin_process_exit）。
+    close_accepted = Signal()
 
 
     def __init__(self):
@@ -3482,6 +3491,7 @@ class MainWindow(QMainWindow):
             import traceback
             traceback.print_exc()
         event.accept()
+        self.close_accepted.emit()
 
     # ------------------------------------------------------------------ #
     # 列头筛选取消入口（v43.143）
