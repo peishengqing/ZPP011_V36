@@ -209,7 +209,8 @@ class ReadStatusService(QObject):
             np.where(still_read, src, '')
         )
 
-        # 批量记录变动历史
+        # 批量记录变动历史（v44.30 起只对「新变动」留痕并计入提醒）
+        new_changed = pd.Series(False, index=df.index)
         if changed.any():
             def _net_pair(_idx, qty_delta=0.0):
                 """该行净偏差数量 (修改前基线, 修改后当前值)，缺基线时修改前为 None（v43.380）。
@@ -230,82 +231,82 @@ class ReadStatusService(QObject):
                 _new = float(_new) if pd.notna(_new) else None
                 return _old, _new
 
-            changes_records = []
+            # ── v44.30 只报新变动 ──
+            # 候选 = 本次比对命中的全部字段级变动。「新」= 与该 (data_id, field)
+            # 上一条历史记录的 old/new 不完全相同；完全相同 → 「已提醒未处理」：
+            # 行仍翻未读、仍在变动提醒看板，但不重复写历史、不重复计入提醒。
+            # 根因：翻未读不落库、库里基线停在旧值，不拦的话每次分析都会把同一批
+            # 差异再弹一遍再写一遍（真实库 deviation_history 54% 是这种重复记录）。
+            cand = []  # (kind, idx, (data_id, field, old, new))
             for idx in df.index[qty_changed]:
-                # v43.398：实际数量变动量 = 新实际 − 基线快照（基线即「修改前」值）
-                _delta = 0.0
-                try:
-                    _old_qty = hist_snap.at[idx] if '_hist_snap' in df.columns else np.nan
-                    _new_qty = cur_qty.at[idx]
-                    if pd.notna(_old_qty) and pd.notna(_new_qty):
-                        _delta = float(_new_qty) - float(_old_qty)
-                except Exception:
-                    import traceback
-                    traceback.print_exc()
-                net_old, net_new = _net_pair(idx, qty_delta=_delta)
-                changes_records.append((
-                    df.at[idx, 'data_id'], '实际数量',
-                    df.at[idx, '_hist_snap'], cur_qty.at[idx]
-                ))
-                self.last_audit_changes.append({
-                    'data_id': df.at[idx, 'data_id'], 'field': '实际数量',
-                    'workshop': df.at[idx, '车间'] if '车间' in df.columns else None,
-                    'material_name': df.at[idx, '物料名称'] if '物料名称' in df.columns else (
-                        df.at[idx, '物料描述'] if '物料描述' in df.columns else ''),
-                    'old_value': float(df.at[idx, '_hist_snap']) if pd.notna(df.at[idx, '_hist_snap']) else None,
-                    'new_value': cur_qty.at[idx],
-                    'net_old': net_old, 'net_new': net_new,
-                })
+                cand.append(('qty', idx, (df.at[idx, 'data_id'], '实际数量',
+                                          df.at[idx, '_hist_snap'], cur_qty.at[idx])))
             for idx in df.index[note_changed]:
-                net_old, net_new = _net_pair(idx)
-                changes_records.append((
-                    df.at[idx, 'data_id'], '备注原因',
-                    df.at[idx, '_hist_note'], cur_note.at[idx]
-                ))
-                self.last_audit_changes.append({
-                    'data_id': df.at[idx, 'data_id'], 'field': '备注原因',
-                    'workshop': df.at[idx, '车间'] if '车间' in df.columns else None,
-                    'material_name': df.at[idx, '物料名称'] if '物料名称' in df.columns else (
-                        df.at[idx, '物料描述'] if '物料描述' in df.columns else ''),
-                    'old_value': self._norm_note(df.at[idx, '_hist_note']),
-                    'new_value': cur_note.at[idx],
-                    'net_old': net_old, 'net_new': net_new,
-                })
+                cand.append(('note', idx, (df.at[idx, 'data_id'], '备注原因',
+                                           df.at[idx, '_hist_note'], cur_note.at[idx])))
             for idx in df.index[yield_changed]:
-                net_old, net_new = _net_pair(idx)
-                changes_records.append((
-                    df.at[idx, 'data_id'], '产量',
-                    df.at[idx, '_hist_yield'], cur_yield.at[idx]
-                ))
-                self.last_audit_changes.append({
-                    'data_id': df.at[idx, 'data_id'], 'field': '产量',
-                    'workshop': df.at[idx, '车间'] if '车间' in df.columns else None,
-                    'material_name': df.at[idx, '物料名称'] if '物料名称' in df.columns else (
-                        df.at[idx, '物料描述'] if '物料描述' in df.columns else ''),
-                    'old_value': float(df.at[idx, '_hist_yield']) if pd.notna(df.at[idx, '_hist_yield']) else None,
-                    'new_value': cur_yield.at[idx],
-                    'net_old': net_old, 'net_new': net_new,
-                })
+                cand.append(('yield', idx, (df.at[idx, 'data_id'], '产量',
+                                            df.at[idx, '_hist_yield'], cur_yield.at[idx])))
             # v43.380：净偏差数量变动单独留痕（如替代料抵扣变化导致净偏差数量变动而实际数量未变）
             for idx in df.index[net_changed]:
-                net_old, net_new = _net_pair(idx)
-                changes_records.append((
-                    df.at[idx, 'data_id'], '净偏差数量',
-                    df.at[idx, '_hist_net'], cur_net.at[idx]
-                ))
+                cand.append(('net', idx, (df.at[idx, 'data_id'], '净偏差数量',
+                                          df.at[idx, '_hist_net'], cur_net.at[idx])))
+
+            # 落库（core 层自动去重），返回实际写入的候选序号；
+            # 旧打桩/旧实现无返回值时视为全部写入（行为与 v44.29 前一致）。
+            _written = record_deviation_change_batch([c[2] for c in cand])
+            new_set = set(_written) if _written is not None else set(range(len(cand)))
+
+            for i, (kind, idx, rec) in enumerate(cand):
+                if i not in new_set:
+                    continue
+                new_changed.at[idx] = True
+                data_id, field, old_v, new_v = rec
+                if kind == 'qty':
+                    # v43.398：实际数量变动量 = 新实际 − 基线快照（基线即「修改前」值）
+                    _delta = 0.0
+                    try:
+                        _old_qty = hist_snap.at[idx] if '_hist_snap' in df.columns else np.nan
+                        _new_qty = cur_qty.at[idx]
+                        if pd.notna(_old_qty) and pd.notna(_new_qty):
+                            _delta = float(_new_qty) - float(_old_qty)
+                    except Exception:
+                        import traceback
+                        traceback.print_exc()
+                    net_old, net_new = _net_pair(idx, qty_delta=_delta)
+                    _old_disp = float(old_v) if pd.notna(old_v) else None
+                elif kind == 'note':
+                    net_old, net_new = _net_pair(idx)
+                    _old_disp = self._norm_note(old_v)
+                elif kind == 'yield':
+                    net_old, net_new = _net_pair(idx)
+                    _old_disp = float(old_v) if pd.notna(old_v) else None
+                else:
+                    net_old, net_new = _net_pair(idx)
+                    _old_disp = net_old
                 self.last_audit_changes.append({
-                    'data_id': df.at[idx, 'data_id'], 'field': '净偏差数量',
+                    'data_id': data_id, 'field': field,
                     'workshop': df.at[idx, '车间'] if '车间' in df.columns else None,
                     'material_name': df.at[idx, '物料名称'] if '物料名称' in df.columns else (
                         df.at[idx, '物料描述'] if '物料描述' in df.columns else ''),
-                    'old_value': net_old,
-                    'new_value': net_new,
+                    'old_value': _old_disp,
+                    'new_value': new_v,
                     'net_old': net_old, 'net_new': net_new,
                 })
-            record_deviation_change_batch(changes_records)
-            changed_count = int(changed.sum())
-            self.log(f"⚠️ 发现 {changed_count} 条已审核记录的实际数量/备注原因/产量/净偏差数量被修改，已强制设为未读并留痕", "warning")
-            self.log_signal.emit(f"变动提醒|{changed_count}", "alert")
+
+            new_count = int(new_changed.sum())
+            unhandled_old = int(changed.sum()) - new_count
+            if new_count > 0:
+                msg = (f"⚠️ 新变动 {new_count} 条已审核记录的实际数量/备注原因/产量/净偏差数量被修改，"
+                       f"已强制设为未读并留痕")
+                if unhandled_old > 0:
+                    msg += f"（另有 {unhandled_old} 条为已提醒未处理，不重复计入提醒）"
+                self.log(msg, "warning")
+                self.log_signal.emit(f"变动提醒|{new_count}", "alert")
+            else:
+                self.log(f"变动提醒：无新变动（已提醒未处理 {unhandled_old} 条，"
+                         f"重新标已读后基线即更新）", "info")
+        df['_post_audit_new'] = new_changed.astype(int)
 
         # 清理临时历史列
         df = df.drop(columns=['_hist_read', '_hist_fp', '_hist_snap', '_hist_note', '_hist_yield', '_hist_source', '_hist_net'], errors='ignore')
@@ -390,6 +391,12 @@ class ReadStatusService(QObject):
         hist_net = pd.to_numeric(sub['_hist_net'], errors='coerce')
         cur_net = _net_series(sub)
 
+        # v44.30：是否「新变动」（restore_read_status 落库时判定；无标记列时按新变动兼容）
+        if '_post_audit_new' in sub.columns:
+            new_flag = pd.to_numeric(sub['_post_audit_new'], errors='coerce').fillna(1).astype(int)
+        else:
+            new_flag = pd.Series(1, index=sub.index)
+
         changes = []
         for idx in sub.index:
             did = str(sub.at[idx, 'data_id'])
@@ -456,6 +463,7 @@ class ReadStatusService(QObject):
                 'new_value': nv,
                 'net_old': net_old,
                 'net_new': net_new,
+                'is_new': bool(new_flag.at[idx]),
             })
         return changes
 
@@ -508,14 +516,22 @@ class ReadStatusService(QObject):
             self.log(f"检测变动失败: {e}", "error")
 
         if changes:
+            new_changes = []
             try:
                 for did, old_v, new_v, field in changes:
-                    from core.read_status import record_deviation_change
-                    record_deviation_change(did, field, old_v, new_v, "重新分析数据变动")
+                    # v44.30：与该 (data_id, field) 上一条历史 old/new 完全相同
+                    # → 已提醒未处理，不重复记录、不重复计入提醒
+                    # （record_deviation_change 用模块顶部导入，v44.30 去掉函数内
+                    #   局部 import——它让顶部导入永远"未使用"，纯历史遗留）
+                    if record_deviation_change(did, field, old_v, new_v, "重新分析数据变动"):
+                        new_changes.append((did, old_v, new_v, field))
             except Exception as e:
                 self.log(f"记录变动失败: {e}", "error")
-            self.log(f"发现 {len(changes)} 条已审核记录的实际数量/备注原因/净偏差数量发生变动，已强制设为'未读'", "warning")
-            for did, old_v, new_v, field in changes:
+            if not new_changes:
+                self.log(f"变动提醒：无新变动（已提醒未处理 {len(changes)} 条）", "info")
+                return
+            self.log(f"发现 {len(new_changes)} 条已审核记录的实际数量/备注原因/净偏差数量发生变动（新变动），已强制设为'未读'", "warning")
+            for did, old_v, new_v, field in new_changes:
                 _n_old = old_net.get(did)
                 _n_new = new_net.get(did)
                 # v44.11：后值一律取重分析后主表当前净偏差 _n_new（唯一真源），不再补

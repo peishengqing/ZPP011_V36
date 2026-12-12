@@ -722,7 +722,7 @@ class MainWindow(QMainWindow):
 
             table = QTableWidget(dlg)
             cols = ["日期", "车间", "流程订单", "物料编码", "物料名称", "变更字段", "旧值", "新值",
-                    "净偏差数量(前)", "净偏差数量(后)"]
+                    "净偏差数量(前)", "净偏差数量(后)", "状态"]
             table.setColumnCount(len(cols))
             table.setHorizontalHeaderLabels(cols)
             table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -793,6 +793,9 @@ class MainWindow(QMainWindow):
                     net_new = c.get('net_new', None)
                     table.setItem(i, 8, _NumericSortItem('' if net_old is None else str(net_old)))
                     table.setItem(i, 9, _NumericSortItem('' if net_new is None else str(net_new)))
+                    # v44.30：区分「新变动」与「已提醒未处理」——后者此前已提醒过、
+                    # 尚未重新标已读（基线未更新），不再重复计入提醒计数
+                    table.setItem(i, 10, QTableWidgetItem('新变动' if c.get('is_new', True) else '已提醒未处理'))
                     if prog and (i + 1) % 200 == 0:
                         prog.setValue(i + 1)
                         QApplication.processEvents()

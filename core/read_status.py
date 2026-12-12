@@ -530,58 +530,128 @@ def _to_float(v):
         return None
 
 
+def _norm_change_val(v):
+    """变动历史值的统一比较形态（v44.30）：None/NaN → ''，其余 str(v)。
+
+    deviation_history 的 old_value/new_value 无类型亲和（存成 REAL 或 TEXT
+    均有可能），去重比对两侧都过一遍本函数，避免 10.0 与 '10.0'、None 与
+    NaN 的形态差异造成漏判。
+    """
+    if v is None:
+        return ''
+    try:
+        if isinstance(v, float) and v != v:  # NaN
+            return ''
+    except Exception:
+        pass
+    return str(v)
+
+
+def _norm_store(v):
+    """变动历史入库形态（v44.30）：缺失（None/NaN）存 NULL，其余 str(v)。
+
+    旧实现 str(None) 会把缺失值存成字符串 'None'，读回再与 '' 比对永远
+    不等，缺失值场景去重失效。None 直接绑定 sqlite3 即为 NULL，读回 None
+    经 _norm_change_val 归一为 ''，两侧一致。
+    """
+    if v is None:
+        return None
+    try:
+        if isinstance(v, float) and v != v:  # NaN
+            return None
+    except Exception:
+        pass
+    return str(v)
+
+
 def record_deviation_change(data_id: str, field: str, old_value, new_value, reason: str = "审核后数据被修改"):
-    """记录审核后/重新分析的数据变动历史"""
+    """记录审核后/重新分析的数据变动历史。
+
+    v44.30：与该 (data_id, field) 上一条历史记录的 old/new 完全相同 → 跳过
+    （返回 False）。背景：翻未读不落库、库里基线停在旧值，同会话重算
+    （detect_and_notify_changes）每次都会算出同一批差异，不拦的话
+    deviation_history 会被同一条差异反复填充。
+    """
+    history = get_deviation_history_batch([str(data_id)])
+    prev = history.get((str(data_id), str(field)))
+    if prev is not None and prev == (_norm_change_val(old_value), _norm_change_val(new_value)):
+        return False
     conn = _get_conn()
     conn.execute("""
         INSERT INTO deviation_history (data_id, field, old_value, new_value, old_qty, new_qty, change_time, change_reason)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """, (str(data_id), str(field), str(old_value), str(new_value),
+    """, (str(data_id), str(field), _norm_store(old_value), _norm_store(new_value),
           _to_float(old_value), _to_float(new_value),
           datetime.now().isoformat(), reason))
     conn.commit()
+    return True
 
 
-def get_deviation_history_batch(data_ids: List[str]) -> List[Dict]:
-    """批量查询一批 data_id 的最新变动历史（用于去重）"""
+def get_deviation_history_batch(data_ids: List[str]) -> Dict[Tuple[str, str], Tuple[str, str]]:
+    """批量查询一批 (data_id, field) 的最新一条变动历史（供落库去重）。
+
+    返回: {(data_id, field): (old_value, new_value)}，值经 _norm_change_val 归一。
+
+    v44.30 修复：旧实现借 _chunked_load 按**第一列 data_id** 折叠结果——每行
+    最多留一条（且 DESC 遍历被后写覆盖，留下的还是**最旧**一条），去重键又只
+    比 new_value 不比 old_value，等于基本没去重：真实库 deviation_history
+    50,555 条里 54%（27,416 条）是同一差异被反复写入的重复记录。现改为按
+    (data_id, field) 取 MAX(id) 那一条，old/new 一起比对。
+    """
     if not data_ids:
-        return []
+        return {}
     conn = _get_conn()
-    result = _chunked_load(
-        conn,
-        "SELECT data_id, field, new_value FROM deviation_history WHERE data_id IN ({placeholders}) ORDER BY change_time DESC",
-        data_ids, 3
-    )
-    # 合并结果并按 data_id + field 排序
-    rows = []
-    for data_id, (field, new_value) in result.items():
-        rows.append({'data_id': data_id, 'field': field, 'new_value': new_value})
-    return rows
+    out: Dict[Tuple[str, str], Tuple[str, str]] = {}
+    ids = [str(d) for d in data_ids]
+    for start in range(0, len(ids), _CHUNK):
+        chunk = ids[start:start + _CHUNK]
+        placeholders = ','.join(['?' for _ in chunk])
+        sql = (
+            "SELECT data_id, field, old_value, new_value FROM deviation_history "
+            "WHERE id IN (SELECT MAX(id) FROM deviation_history "
+            f"WHERE data_id IN ({placeholders}) GROUP BY data_id, field)"
+        )
+        for data_id, field, old_value, new_value in conn.execute(sql, chunk).fetchall():
+            out[(str(data_id), str(field))] = (_norm_change_val(old_value), _norm_change_val(new_value))
+    return out
 
 
-def record_deviation_change_batch(changes: List[Tuple], reason: str = "审核后数据被修改"):
-    """批量记录变动历史，自动去重"""
+def record_deviation_change_batch(changes: List[Tuple], reason: str = "审核后数据被修改") -> List[int]:
+    """批量记录变动历史，自动去重（v44.30 重写）。
+
+    去重口径：同 (data_id, field) 的上一条历史记录 old/new 与本次**完全相同**
+    → 跳过（行未重新标已读、基线未更新时，每次分析都会算出同一批差异，
+    不能反复留痕）；old 或 new 任一不同 → 视为新变动，照常记录。
+
+    返回: 实际写入的候选**序号**列表（对应入参 changes 的下标）；
+    全部被去重时返回 []。调用方据此区分「新变动 / 已提醒未处理」。
+    """
     if not changes:
-        return
-    data_ids = list(set(c[0] for c in changes))
+        return []
+    data_ids = sorted(set(str(c[0]) for c in changes))
     history = get_deviation_history_batch(data_ids)
-    seen = set((h['data_id'], h['field'], str(h['new_value'])) for h in history)
 
     conn = _get_conn()
     now = datetime.now().isoformat()
     norm = []
-    for data_id, field, old_value, new_value in changes:
-        key = (str(data_id), str(field), str(new_value))
-        if key in seen:
+    written_idx = []
+    for i, (data_id, field, old_value, new_value) in enumerate(changes):
+        key = (str(data_id), str(field))
+        pair = (_norm_change_val(old_value), _norm_change_val(new_value))
+        prev = history.get(key)
+        if prev is not None and prev == pair:
             continue
-        seen.add(key)
-        norm.append((str(data_id), str(field), str(old_value), str(new_value), now, reason))
+        # 同批内同 (data_id, field) 出现多次时，后者与前者比对（而非都跟库里的旧值比）
+        history[key] = pair
+        norm.append((str(data_id), str(field), _norm_store(old_value), _norm_store(new_value), now, reason))
+        written_idx.append(i)
     if norm:
         conn.executemany("""
             INSERT INTO deviation_history (data_id, field, old_value, new_value, change_time, change_reason)
             VALUES (?, ?, ?, ?, ?, ?)
         """, norm)
         conn.commit()
+    return written_idx
 
 
 def get_deviation_history(data_id: str = None) -> List[Dict]:
