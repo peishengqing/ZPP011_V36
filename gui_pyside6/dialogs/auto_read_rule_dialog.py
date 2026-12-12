@@ -207,6 +207,11 @@ class _ConditionRow(QWidget):
             item = self._param_layout.takeAt(0)
             old = item.widget()
             if old is not None:
+                # v43.147/v44.22：先脱离父容器、立即 hide 掐掉可见性再排队销毁。
+                # 否则 setParent(None) 后 deleteLater 延迟到下一事件循环才销毁，旧控件
+                # 那一拍内仍可见叠加任务栏；半成品分类/参数控件高频重建是同类泄漏点。
+                old.setParent(None)
+                old.hide()
                 old.deleteLater()
         self._param = None
 

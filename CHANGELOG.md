@@ -22,6 +22,17 @@
 
 ---
 
+## v44.32 — 修复：任务栏刷出大量 ZPP011 小窗口（控件重建泄漏）
+
+**发布日期：2026-12-12**
+
+- **报障**：点击 ZPP011 后小窗口一个叠一个，任务栏 160×28 级小窗口堆满（12 个可见顶层窗口、无 owner）。
+- **根因**：筛选 / 半成品分类 / 参数 / 导入预览等控件在**高频重建**时走 `takeAt→setParent(None)→deleteLater`。`setParent(None)` 立刻让旧控件变成独立顶层窗口（默认标题 ZPP011、进任务栏），`deleteLater()` 延迟到下一事件循环才销毁——每批重建一拍内这批顶层窗口就堆满任务栏；v44.22 已修 filter_panel/semi_content/tag_multi_select/rule_preview_widget，但 `auto_read_rule_dialog`（_clear_params）与 `import_wizard_dialog`（mapping_widgets）残留裸 `deleteLater()` 未一并清理，构成残余泄漏点。
+- **改动**：统一纪律——所有高频重建点改为 `setParent(None) → hide() → deleteLater()`；其余保持 v43.147 / v44.17 原写法。
+- **验证**：py_compile + pyflakes + pytest 全量（942 passed）+ F01 闭合自检 + GUI 冒烟（offscreen 16 项）端到端 PASS；沙箱干净克隆中完整门禁 EXIT=0，修复前后未破坏既有行为。
+
+---
+
 ## v44.30 — 修复：变动提醒把「已提醒未处理」当新变动，重复弹、重复写历史
 
 **发布日期：2026-12-12**

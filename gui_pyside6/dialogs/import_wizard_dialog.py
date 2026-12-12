@@ -252,6 +252,10 @@ class ImportWizard(QWizard):
     def _build_mapping_ui(self):
         # 清空旧控件
         for w in self.page_mapping.mapping_widgets.values():
+            # v43.147/v44.22：先脱离父容器、立即 hide 掐掉可见性再排队销毁，
+            # 避免 setParent(None) 后延迟 deleteLater 残留任务栏的小窗口堆积。
+            w.setParent(None)
+            w.hide()
             w.deleteLater()
         self.page_mapping.mapping_widgets.clear()
         # 根据导入类型确定字段

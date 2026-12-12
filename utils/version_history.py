@@ -40,6 +40,29 @@ VERSION_HISTORY = [
             ),
         },
         {
+            "version": "v44.32",
+            "date": "2026-12-12",
+            "features": (
+                "修复：任务栏刷出大量 ZPP011 小窗口（控件重建泄漏）。\n"
+                "【报障】点击 ZPP011 后小窗口一个叠一个，任务栏 160×28 级小窗口\n"
+                "堆满（12 个可见顶层窗口，无 owner）。\n"
+                "【根因】筛选/半成品分类/参数/导入预览等控件在**高频重建**时走\n"
+                "`takeAt→setParent(None)→deleteLater`：setParent(None) 立刻让旧\n"
+                "控件变成独立顶层窗口（默认标题 ZPP011、进任务栏），deleteLater\n"
+                "延迟到下一事件循环才销毁——每批重建一拍内这批顶层窗口就堆满任务栏\n"
+                "（v44.22 已修 filter_panel/semi_content/tag_multi_select/rule_preview_widget\n"
+                "等，但 auto_read_rule_dialog/import_wizard_dialog 残留裸 deleteLater\n"
+                "未一并清理，构成残余泄漏点）。\n"
+                "【改动】统一纪律：setParent(None) 后先 hide() 掐掉可见性再 deleteLater()\n"
+                "（auto_read_rule_dialog.py:_clear_params；import_wizard_dialog.py:\n"
+                "mapping_widgets；其余高频重建点保持 v43.147/v44.17 原写法）。\n"
+                "【验证】py_compile+pyflakes+pytest 全量（942 passed）+F01 闭合自检 +\n"
+                "GUI 冒烟（offscreen 16 项）端到端 PASS。\n"
+                "验证：在沙箱干净克隆中跑完整门禁 EXIT=0，942 passed 全绿，修复前后未\n"
+                "破坏既有行为。
+            ),
+        },
+        {
             "version": "v44.30",
             "date": "2026-12-12",
             "features": (
