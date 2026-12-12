@@ -210,6 +210,10 @@ class MainWindow(QMainWindow):
         self._countdown_seconds = 0
         self._countdown_timer = None
         self._analysis_start_ts = 0.0
+        # v44.39 分析耗时：本次主分析耗时 / 完整报告缓存起点 / 本次记录 id
+        self._last_analysis_elapsed = None
+        self._cache_phase_start_ts = None
+        self._last_run_id = None
         # 按"列名"记录需要隐藏的列（避免 setDataFrame 重排列后索引错位导致列丢失）
         self._hidden_column_names = {
             '_post_audit_changed', 'data_id', 'fingerprint', '_quarantined',
@@ -235,13 +239,17 @@ class MainWindow(QMainWindow):
         # 而不是另开一条原生状态条（改造前两条叠在一起，多吃 30px 且两份字号）。
         self.bottom_bar = BottomBarComponent(self)
         self.setStatusBar(self.bottom_bar)
-        # 状态栏常驻「分析时间」：最近一次分析的触发方式(自动/手动) + 完成时刻
+        # 状态栏常驻「分析时间」：最近一次分析的触发方式(自动/手动) + 完成时刻 + 耗时
         # （windowed exe 无控制台，自动读取/自动分析后用户无从知晓何时发生，故常驻显示）
-        self._analysis_time_label = QLabel("分析：—")
+        # v44.39：可点击 —— 点它打开「分析耗时趋势」（同「分析」菜单入口）。
+        from gui_pyside6.widgets.clickable_label import ClickableLabel
+        self._analysis_time_label = ClickableLabel("分析：—")
         self._analysis_time_label.setObjectName("analysisTimeLabel")
         self._analysis_time_label.setToolTip(
-            "最近一次分析的触发方式与时刻：手动=点「分析」按钮/F5；自动=文件夹监控自动读取后自动分析"
+            "最近一次分析的触发方式、时刻与耗时：手动=点「分析」按钮/F5；自动=文件夹监控自动读取后自动分析。\n"
+            "点这里查看「分析耗时趋势」（每次分析快慢与数据量走势）。"
         )
+        self._analysis_time_label.clicked.connect(self._show_analysis_time_dialog)
         # 醒目样式（加粗琥珀色 + 左边框分隔）在 light/dark_theme.qss 的
         # QLabel#analysisTimeLabel 规则里，代码侧只保留 objectName
         self.statusBar().addPermanentWidget(self._analysis_time_label)
@@ -634,14 +642,22 @@ class MainWindow(QMainWindow):
             traceback.print_exc()
 
     def _on_filters_reset(self):
-        """FilterController 重置筛选 → 恢复原表"""
-        if hasattr(self.data_controller, 'get_original_data'):
-            original_df = self.data_controller.get_original_data()
-            filtered_df = self.filter_controller.get_filtered_dataframe()
-            if filtered_df is not None:
-                self.data_controller.on_data_changed(filtered_df)
-            else:
-                self.data_controller.on_data_changed(original_df)
+        """FilterController 重置筛选 → 主表恢复全量。
+
+        v44.39 修复：原实现把 DataFrame 推给 data_controller.on_data_changed()，
+        而那是 Phase-3 遗留路径——它会把 table_view 的模型换成裸 DataFrameModel，
+        把 proxy（排序 / 列头筛选 / 行颜色）整个绕过去；分析过一批之后
+        `_cached_input_df` 为 None，还会走到 on_data_changed(None) 里
+        「先置 None 再访问 .data_loaded」的 AttributeError。
+        主表实际由 source_model + proxy_model 驱动，「恢复原表」= 清掉 proxy 上的
+        残留筛选，不需要换模型。
+        """
+        try:
+            if self.proxy_model is not None:
+                self.proxy_model.clearHeaderFilters()
+            self._update_summary()
+        except Exception as e:
+            self.log(f"[重置筛选] 恢复主表失败: {e}", "warning")
 
     def _toggle_theme(self):
         """切换亮色/暗色主题（通过主题管理器统一状态）"""
@@ -1368,12 +1384,17 @@ class MainWindow(QMainWindow):
         import tempfile  # 下方生成完整报告缓存目录时使用
         # 抢在 _monitor_auto_loading 被重置前判定触发方式（自动=监控触发 / 手动=点按钮）
         _analysis_mode = "自动" if getattr(self, "_monitor_auto_loading", False) else "手动"
+        # v44.39：主分析耗时先在这里定格（后面还有完整报告缓存，那段单独记）
+        _elapsed = max(0.0, time.perf_counter() - getattr(self, "_analysis_start_ts", 0.0))
+        self._last_analysis_elapsed = _elapsed
+        self._cache_phase_start_ts = None
+        self._last_run_id = self._record_analysis_run(_analysis_mode, df, _elapsed)
         self._monitor_auto_loading = False
         self._monitor_current_key = None
         # 计时器不停：完整报告缓存（Sheet6~10 + Excel，可能数分钟）还在后台跑，
         # 在这里停掉就是曾经的「后面的时间卡住」；改由 _finish_cache_phase 收口
-        # 状态栏「分析时间」：标触发方式 + 完成时刻（Finish 时刻）
-        self._update_analysis_time_label(_analysis_mode)
+        # 状态栏「分析时间」：标触发方式 + 完成时刻（Finish 时刻）+ 本次耗时
+        self._update_analysis_time_label(_analysis_mode, _elapsed)
         # 落盘最近一次导入/分析（触发方式 + 时刻 + 数据源 + 行数），供网页版只读展示
         self._persist_last_import(_analysis_mode, df)
         self.progress_bar.setValue(100)
@@ -1481,6 +1502,8 @@ class MainWindow(QMainWindow):
             # 后台生成完整报告缓存：独立线程，主线程不等待（避免"未响应"）。
             # 用全局 _heavy_busy 标志防止与其他重型操作（再次分析/导出）并发抢占 GIL。
             params = self.analysis_controller.get_analysis_params()
+            # v44.39：完整报告缓存这一段单独计时（主分析耗时已经定格）
+            self._cache_phase_start_ts = time.perf_counter()
             if self._cache_worker is not None and self._cache_worker.isRunning():
                 # 已有缓存在生成，复用其路径即可，不叠加第二个 do_analysis_v2
                 self._cache_worker.finished.connect(self._finish_cache_phase)
@@ -1568,6 +1591,7 @@ class MainWindow(QMainWindow):
         if _w is not None and _w.isRunning():
             return  # 新一轮分析进行中：它的计时器不能动
         self._stop_countdown()
+        self._record_cache_elapsed()          # v44.39：把这一段耗时补到本次分析记录上
         QTimer.singleShot(6000, self._auto_collapse_progress_after_analysis)
         try:
             self.statusBar().showMessage("完整报告缓存已生成（Sheet6~10 + Excel）", 4000)
@@ -1603,8 +1627,49 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
-    def _update_analysis_time_label(self, mode):
-        self.ui_settings_controller.update_analysis_time_label(mode)
+    def _update_analysis_time_label(self, mode, elapsed=None):
+        self.ui_settings_controller.update_analysis_time_label(mode, elapsed)
+
+    def _record_analysis_run(self, mode, df, elapsed):
+        """记一笔本次分析耗时（v44.39），返回记录 id 供缓存阶段回填。
+
+        只读附属信息：落盘失败、文件被占用都不许影响分析本身，一律吞掉。
+        """
+        try:
+            from core import analysis_run_history as history
+            src = getattr(self, "current_input_file", "") or ""
+            rec = history.record_run(
+                elapsed,
+                rows=int(len(df)) if df is not None else 0,
+                mode=mode,
+                source=os.path.basename(src) if src else "",
+                version=VERSION_HISTORY[0]["version"],
+            )
+            return rec.get("id")
+        except Exception:
+            return None
+
+    def _show_analysis_time_dialog(self):
+        """分析耗时趋势看板（v44.39）：每次分析快慢 + 与数据量的关系。"""
+        from gui_pyside6.dialogs.analysis_time_dialog import AnalysisTimeDialog
+        try:
+            AnalysisTimeDialog(owner=self).exec()
+        except Exception:
+            import traceback
+            traceback.print_exc()
+
+    def _record_cache_elapsed(self):
+        """完整报告缓存跑完：把这一段的耗时补到本次分析那条记录上（v44.39）。"""
+        start = getattr(self, "_cache_phase_start_ts", None)
+        run_id = getattr(self, "_last_run_id", None)
+        self._cache_phase_start_ts = None
+        if start is None or run_id is None:
+            return
+        try:
+            from core import analysis_run_history as history
+            history.set_cache_elapsed(run_id, max(0.0, time.perf_counter() - start))
+        except Exception:
+            pass
 
     def _persist_last_import(self, mode, df):
         """把最近一次导入/分析落盘（触发方式 + 时刻 + 数据源 + 行数），

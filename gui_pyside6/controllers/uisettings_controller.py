@@ -95,11 +95,18 @@ class UISettingsController(QObject):
         except RuntimeError:
             pass  # 标签已被 deleteLater 回收（关窗时序），忽略
 
-    def update_analysis_time_label(self, mode):
-        """刷新状态栏常驻的「分析时间」标签。mode 为 '自动' 或 '手动'"""
+    def update_analysis_time_label(self, mode, elapsed=None):
+        """刷新状态栏常驻的「分析时间」标签。
+
+        mode 为 '自动' / '手动'；elapsed 为本次分析耗时（秒，None = 不显示耗时）。
+        """
         try:
+            from core.analysis_run_history import format_seconds
             ts = time.strftime("%m-%d %H:%M:%S")
-            self.main_window._analysis_time_label.setText(f"分析：{mode} {ts}")
+            text = f"分析：{mode} {ts}"
+            if elapsed is not None:
+                text += f" · 耗时 {format_seconds(elapsed)}"
+            self.main_window._analysis_time_label.setText(text)
         except RuntimeError:
             pass
 
@@ -159,10 +166,10 @@ class UISettingsController(QObject):
                 pass
 
     def format_elapsed(self):
-        """格式化经过的时间，显示为 mm:ss"""
-        elapsed = int(time.perf_counter() - getattr(self.main_window, "_analysis_start_ts", 0))
-        m, s = divmod(elapsed, 60)
-        return f"{m:02d}:{s:02d}"
+        """本次分析已用时间，人读格式（0.1 秒精度）：3.2 秒 / 1 分 05 秒。"""
+        from core.analysis_run_history import format_seconds
+        elapsed = time.perf_counter() - getattr(self.main_window, "_analysis_start_ts", 0)
+        return format_seconds(max(0.0, elapsed))
 
     # ------------------- 主题切换 -------------------
     def toggle_theme(self):

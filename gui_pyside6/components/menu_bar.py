@@ -57,6 +57,11 @@ class MenuBarComponent:
         trend_action.triggered.connect(self.mw._show_trend_dashboard)
         analysis_menu.addAction(trend_action)
 
+        # v44.39：分析耗时趋势 —— 每次分析快慢 + 与数据量的关系（读 analysis_runs.json）
+        time_trend_action = QAction(get_icon("chart", 14), "分析耗时趋势", self.mw)
+        time_trend_action.triggered.connect(self.mw._show_analysis_time_dialog)
+        analysis_menu.addAction(time_trend_action)
+
         # 审核菜单
         audit_menu = menubar.addMenu("审核")
         ai_action = QAction("AI 审核", self.mw)
