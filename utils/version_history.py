@@ -46,6 +46,22 @@ VERSION_HISTORY = [
             ),
         },
         {
+            "version": "v44.42",
+            "date": "2026-12-13",
+            "features": (
+                "新增：自动包偏差看板——自动包类物料（物料名称含「自动包」）的偏差数量绝对值 > 10kg 的视图。
+"
+                "【口径】自动包 = 物料名称含「自动包」的散货食物类物料；偏差数量由主表 bias_calculator 统一算出；只看绝对值 > 10kg（正负偏差都算），与翻箱守恒看板（投入产出净含量KG守恒差额）无关。
+"
+                "【改动】新增 gui_pyside6/dialogs/auto_package_deviation_dialog.py（看板：口径说明 + 车间筛选 + 行级表格 + 导出 + 列顺序持久化；纯函数 compute_auto_package_deviation_rows 供看板与左栏计数共用（单一口径来源，避免数与板对不上）。主表列与表头名对齐（主表「偏差数量」显示为表头「偏差数量(kg)」）。
+"
+                "【工程注意】本环境实测：pandas 3.0.2 的 DataFrame 迭代会 yield 列名而非行、PySide6 下 QTableWidget.setItem 不会自动增加行、pandas 3.0 的 astype 要求显式 errors 参数——看板按同款做法显式转记录、先 setRowCount、astype(errors='ignore')。
+"
+                "【回归】tests/unit/test_auto_package_deviation_dialog.py 7 例（正/负偏差绝对值口径、边界 10、车间筛选、空数据/缺列、看板行数与纯函数口径一致）。
+"
+            ),
+        },
+        {
             "version": "v44.40",
             "date": "2026-12-12",
             "features": (

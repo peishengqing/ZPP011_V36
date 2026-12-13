@@ -33,6 +33,9 @@ from gui_pyside6.dialogs.dashboard_dialog import DashboardDialog
 from gui_pyside6.dialogs.data_stability_dialog import DataStabilityDialog
 from gui_pyside6.dialogs.deviation_warning_dialog import DeviationWarningDialog
 from gui_pyside6.dialogs.flip_check_dashboard_dialog import FlipCheckDashboardDialog
+from gui_pyside6.dialogs.auto_package_deviation_dialog import (
+    AutoPackageDeviationDialog,
+    compute_auto_package_deviation_rows)
 from gui_pyside6.dialogs.material_profile_dialog import MaterialProfileDialog
 from gui_pyside6.dialogs.quarantine_review_dialog import QuarantineReviewDialog
 from gui_pyside6.dialogs.unfed_dashboard_dialog import UnfedDashboardDialog
@@ -747,6 +750,38 @@ class DashboardController:
             dialog.exec()
         except Exception as e:
             QMessageBox.critical(self.mw, "错误", f"打开翻箱守恒看板失败: {e}")
+
+    def _show_auto_package_deviation_dialog(self):
+        """手动打开自动包偏差看板：自动包类物料（物料名称含「自动包」）的偏差数量 > 阈值。
+
+        口径是物料自身偏差数量（kg），与翻箱守恒看板（投入产出净含量KG）无关。
+        筛选逻辑与看板内部同源（auto_package_deviation_dialog），这里只裁列 + 传入主表同源 df。
+        """
+        try:
+            df = self.mw._get_master_df()
+            if df is None or df.empty:
+                QMessageBox.information(self.mw, "提示", "暂无数据，请先分析")
+                return
+            candidates = [
+                "订单日期", "流程订单", "工厂", "工厂名称", "车间",
+                "产品物料描述", "物料编码", "物料名称", "单位",
+                "定额", "实际", "偏差数量", "偏差率(%)", "偏差金额(含税)", "备注",
+            ]
+            keep = [c for c in candidates if c in df.columns]
+            sub = df[keep].copy() if keep else df.copy()
+            dialog = AutoPackageDeviationDialog(sub, self.mw)
+            dialog.exec()
+        except Exception as e:
+            QMessageBox.critical(self.mw, "错误", f"打开自动包偏差看板失败: {e}")
+
+    def _auto_package_deviation_stats(self, df):
+        """自动包偏差看板的计数/合计（与看板内部同一口径：自动包物料 + 偏差数量 > 阈值）。
+        返回 (数量, 偏差数量合计)。无数据返回 (0, 0.0)。"""
+        rows = compute_auto_package_deviation_rows(df)
+        if rows.empty:
+            return 0, 0.0
+        dev = rows["偏差数量"].astype(float)
+        return int(len(rows)), round(float(dev.sum()), 4)
 
     def _show_unfed_dashboard(self):
         """手动打开未投料看板：整单零投料（该单所有组件行实际用量均为 0）的订单。

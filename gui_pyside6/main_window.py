@@ -2456,6 +2456,15 @@ class MainWindow(QMainWindow):
             "suffix": "单未投料", "detail": unfed_detail,
             "callback": self._show_unfed_dashboard,
         })
+        # v44.42：第 7 行——自动包偏差（自动包物料自身偏差数量 > 10kg），行级视图，
+        # 口径与自动包偏差看板内部同源（compute_auto_package_deviation_rows）；
+        # 计数 = 自动包且偏差数量 > 10kg 的主表行数，点「查看」打开看板。
+        auto_pkg_cnt, auto_pkg_sum = self.dashboard_controller._auto_package_deviation_stats(df)
+        items.append({
+            "icon": "gauge", "label": "自动包偏差", "count": auto_pkg_cnt,
+            "suffix": "偏差超10kg",
+            "callback": self._show_auto_package_deviation_dialog,
+        })
         return items
 
     def _show_unread_summary(self, force=False):
@@ -3825,6 +3834,9 @@ class MainWindow(QMainWindow):
 
     def _show_flip_check_dashboard(self):
         return self.dashboard_controller._show_flip_check_dashboard()
+
+    def _show_auto_package_deviation_dialog(self):
+        return self.dashboard_controller._show_auto_package_deviation_dialog()
 
     def _show_unfed_dashboard(self):
         return self.dashboard_controller._show_unfed_dashboard()

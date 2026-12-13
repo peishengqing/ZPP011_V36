@@ -2,6 +2,22 @@
 
 **制作人：裴盛清**
 
+---
+
+## v44.42 — 新增：自动包偏差看板（自动包物料偏差数量绝对值 > 10kg）
+
+**发布日期：2026-12-13**
+
+- **口径**：自动包 = 物料名称含「自动包」的散货食物类物料；偏差数量由主表 `bias_calculator` 统一算出；只看**偏差数量绝对值 > 10kg**（正负偏差都算）。与翻箱守恒看板无关——翻箱看的是「投入产出」净含量守恒差额KG，本视图看物料自身偏差数量。阈值固定 `AUTO_PKG_DEVIATION_LIMIT_KG = 10.0`。
+- **改动**：
+  1. 新增 `gui_pyside6/dialogs/auto_package_deviation_dialog.py`：自动包偏差看板——口径说明 + 车间筛选 + 行级表格 + 导出 + 列顺序持久化；纯函数 `compute_auto_package_deviation_rows` 供看板与左栏计数共用（单一口径来源，避免数与板对不上）。主表列与表头名对齐（主表「偏差数量」显示为表头「偏差数量(kg)」）。
+  2. `gui_pyside6/controllers/dashboard_controller.py`：加 `_show_auto_package_deviation_dialog`（只裁列 + 传主表同源 df）与 `_auto_package_deviation_stats`（与看板同口径的计数/合计）。
+  3. `gui_pyside6/main_window.py`：加委托方法 `_show_auto_package_deviation_dialog`，以及左栏「自动包偏差」条目（计数 = 自动包且偏差数量绝对值 > 10kg 的行数，点「查看」打开看板）。
+- **工程注意（本环境实测）**：pandas 3.0.2 的 DataFrame 迭代会 yield 列名而非行、PySide6 下 `QTableWidget.setItem` 不会自动增加行、pandas 3.0 的 `astype` 要求显式 `errors` 参数——看板按同款做法显式转记录、先 `setRowCount`、`astype(errors="ignore")`，与既有看板一致。
+- **回归**：`tests/unit/test_auto_package_deviation_dialog.py` 7 例——正/负偏差绝对值口径、边界 10、车间筛选、空数据/缺列、看板行数与纯函数口径一致；`tests/unit/test_audit_queue_badge.py` 的条目集合同步补上「自动包偏差」。
+
+---
+
 ## v44.41 — 修复：测试不再触碰真实用户目录（conftest 统一重定向 + 日志目录开关 + 冒烟/门禁自带隔离 + 回归测试）
 
 **发布日期：2026-12-13**
