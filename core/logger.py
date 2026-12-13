@@ -5,7 +5,10 @@ import os
 from logging.handlers import TimedRotatingFileHandler
 from datetime import datetime
 
-_LOG_DIR = "logs"
+# 日志目录默认是相对路径 "logs"，跟随启动目录（run_pyside6.bat 先 cd 到项目根）。
+# ZPP011_LOG_DIR 可显式指定：测试 / 门禁用它把日志指到沙箱，免得在仓库根目录跑测试
+# 时把测试日志混进真实的 logs/<日期>.log（v44.41）。不设置时行为与以前完全一致。
+_LOG_DIR = os.environ.get("ZPP011_LOG_DIR") or "logs"
 os.makedirs(_LOG_DIR, exist_ok=True)
 
 

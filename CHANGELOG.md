@@ -2,6 +2,19 @@
 
 **制作人：裴盛清**
 
+## v44.41 — 修复：测试不再触碰真实用户目录（conftest 统一重定向 + 日志目录开关 + 冒烟/门禁自带隔离 + 回归测试）
+
+**发布日期：2026-12-13**
+
+- **问题**：在仓库根目录直接跑测试、或单独运行 `tools/gui_smoke_offscreen.py`，会触碰真实用户目录——`core/read_status.py`、`core/audit_evidence.py`、`core/quarantine_manager.py` 等十几处都在 **import 期** 把数据库/配置路径定死成 `~/.zpp011_audit/audit.db`、`%APPDATA%\ZPP011\...`；其中多个模块是 `from core.read_status import DB_PATH` 按值抄的路径，单个测试 patch 单个 `DB_PATH` 挡不住。2026-12-12 实证：一个只在 fixture 里 patch 了 `core.read_status.DB_PATH` 的测试照样连上了真实审核库（未写入数据，但连接与日志污染发生）。
+- **改动**：
+  1. `tests/conftest.py`：import 期**无条件覆盖** `HOME`/`USERPROFILE`/`APPDATA`/`LOCALAPPDATA` 到 TEMP 下的一次性沙箱（`zpp011_pytest_home_*`），`ZPP011_LOG_DIR` 默认指到沙箱日志目录；会话结束释放沙箱内的日志 handler 与审核库连接、删除沙箱并清理超期残留。无条件覆盖而非 setdefault：调用方传来的用户目录一律不信任。
+  2. `core/logger.py`：支持 `ZPP011_LOG_DIR`（默认仍为相对路径 `logs`，行为完全不变），测试/门禁用它把日志指到沙箱，不再混进真实的 `logs/<日期>.log`。
+  3. `tools/gui_smoke_offscreen.py`：脚本自身隔离用户目录与日志目录（README 允许单独运行它，不依赖门禁或调用方），结束清理沙箱。
+  4. `tools/pre_push_gate.py`：给 ③pytest ④F01 ⑤GUI 冒烟三个子进程套同一层用户目录隔离，门禁本身不依赖每个子环节记得做。
+  5. 新增 `tests/unit/test_profile_isolation.py`（3 例）：①全仓库用户目录推导出的路径常量（语法树扫描 + 手工登记的间接推导/按值抄送项 + 调用时解析函数）都落在系统临时目录内；②子进程验证调用方指到的诱饵目录不会被写入。
+- **验证**：仓库工作树与沙箱克隆各跑新测试 3 例全绿；克隆上改动前/改动后对照（同一诱饵目录）：改动前 2 例失败且诱饵目录被写入（真实审核库、ZPP011 配置目录），改动后 3 例全绿、诱饵目录无新增。
+
 ---
 
 ## v44.40 — 下线：取消「AI 审核」入口（浅取消，代码与历史数据全部保留）

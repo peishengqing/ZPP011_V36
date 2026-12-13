@@ -36,6 +36,7 @@ pyflakes 动态基线（team-lead 11-09 05:34 拍板，替代「硬编码 30 条
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -85,6 +86,30 @@ def _baseline_ref(repo):
     if _git(repo, 'rev-parse', '--verify', 'origin/main').returncode == 0:
         return 'origin/main'
     return 'HEAD'
+
+
+# 门禁子进程（③pytest ④F01 ⑤GUI冒烟）共用的「一次性用户目录」（v44.41）：
+# 兜一层，保证门禁本身不依赖每个子环节记得隔离——以前直接在仓库里跑门禁，⑤的
+# 冒烟会连真实的 ~/.zpp011_audit/audit.db，日志会混进真实 logs/<日期>.log。
+# ③pytest 与 ⑤冒烟自己也有隔离（tests/conftest.py、tools/gui_smoke_offscreen.py），
+# 这里重定向后它们会换成自己的沙箱，互不干扰。
+
+
+def _isolated_env():
+    """子进程环境：用户目录整体指到一次性沙箱，日志目录一并指到沙箱。
+
+    返回 (env, 沙箱根路径)；沙箱路径由调用方在 finally 里清掉，避免残留。
+    """
+    home = tempfile.mkdtemp(prefix='zpp011_gate_home_')
+    roaming = os.path.join(home, 'AppData', 'Roaming')
+    local = os.path.join(home, 'AppData', 'Local')
+    log_dir = os.path.join(home, 'logs')
+    for d in (roaming, local, log_dir):
+        os.makedirs(d, exist_ok=True)
+    env = os.environ.copy()
+    env.update(HOME=home, USERPROFILE=home, APPDATA=roaming,
+               LOCALAPPDATA=local, ZPP011_LOG_DIR=log_dir)
+    return env, home
 
 
 def _discover_targets(repo, baseline):
@@ -252,7 +277,9 @@ def check_pytest(repo, report):
     if os.environ.get('ZPP011_GATE_FAST') == '1':
         report.append('  [SKIP] pytest（ZPP011_GATE_FAST=1，反证/快速模式）')
         return True
+    env, _GATE_HOME = _isolated_env()
     r = subprocess.run([TEST_PY, '-m', 'pytest'], cwd=str(repo),
+                       env=env,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        encoding='utf-8', errors='replace')
     tail = [ln for ln in (r.stdout or '').splitlines() if ln.strip()][-12:]
@@ -274,7 +301,7 @@ def check_gui_smoke(repo, report):
     if not script.is_file():
         report.append('  [FAIL] GUI 冒烟脚本缺失: %s' % script)
         return False
-    env = dict(os.environ)
+    env, _GATE_HOME = _isolated_env()
     env['QT_QPA_PLATFORM'] = 'offscreen'
     r = subprocess.run([TEST_PY, str(script)], cwd=str(repo), env=env,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -343,7 +370,7 @@ print('[F01] ALL PASS')
 
 
 def check_f01(repo, report):
-    env = os.environ.copy()
+    env, _GATE_HOME = _isolated_env()
     env['PYTHONPATH'] = str(repo) + os.pathsep + env.get('PYTHONPATH', '')
     r = subprocess.run([TEST_PY, '-c', _F01_PROBE], cwd=str(repo), env=env,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -369,19 +396,25 @@ def main():
     for t in targets:
         print('   - ' + t)
     results = []
-    for title, fn in (
-        ('① py_compile', lambda rep: check_py_compile(REPO, targets, rep)),
-        ('② pyflakes（动态基线 + 消息归一化）',
-         lambda rep: check_pyflakes(REPO, targets, baseline, rep)),
-        ('③ pytest', lambda rep: check_pytest(REPO, rep)),
-        ('④ F01 闭合自检', lambda rep: check_f01(REPO, rep)),
-        ('⑤ GUI 冒烟（offscreen）', lambda rep: check_gui_smoke(REPO, rep)),
-    ):
-        print('\n[GATE] === %s ===' % title)
-        rep = []
-        ok = fn(rep)
-        print('\n'.join(rep))
-        results.append(ok)
+    _GATE_HOME = None
+    try:
+        for title, fn in (
+            ('① py_compile', lambda rep: check_py_compile(REPO, targets, rep)),
+            ('② pyflakes（动态基线 + 消息归一化）',
+             lambda rep: check_pyflakes(REPO, targets, baseline, rep)),
+            ('③ pytest', lambda rep: check_pytest(REPO, rep)),
+            ('④ F01 闭合自检', lambda rep: check_f01(REPO, rep)),
+            ('⑤ GUI 冒烟（offscreen）', lambda rep: check_gui_smoke(REPO, rep)),
+        ):
+            print('\n[GATE] === %s ===' % title)
+            rep = []
+            ok = fn(rep)
+            print('\n'.join(rep))
+            results.append(ok)
+    finally:
+        if _GATE_HOME is not None:
+            shutil.rmtree(_GATE_HOME, ignore_errors=True)
+            _GATE_HOME = None
     a, b, c, d, e = results
     passed = all(results)
     print('\n[GATE] 汇总：py_compile=%s pyflakes=%s pytest=%s F01=%s GUI冒烟=%s → %s'

@@ -14,6 +14,38 @@ AUTHOR = "裴盛清"
 # 版本列表：最新版本在索引 0
 VERSION_HISTORY = [
         {
+            "version": "v44.41",
+            "date": "2026-12-13",
+            "features": (
+                "修复：测试不再触碰真实用户目录——conftest 在 import 期把用户目录整体重定向到\n"
+                "一次性沙箱，并支持 ZPP011_LOG_DIR 控制日志目录；冒烟脚本与门禁自带同一层隔离；\n"
+                "新增路径隔离回归测试。\n"
+                "【背景】2026-12-12 实证：在仓库根目录直接跑过一个只在 fixture 里 patch 了\n"
+                "core.read_status.DB_PATH 的测试，它照样连上了真实的 ~/.zpp011_audit/audit.db——\n"
+                "core/quarantine_manager.py、core/audit_evidence.py 等是 `from core.read_status import DB_PATH`\n"
+                "按值抄的路径，patch 不到；这类「import 期定死用户目录路径」的全仓库有十几处，\n"
+                "逐个 patch 不可能可靠。唯一可靠的做法是先把「用户目录」整体挪走。那次连接未写入\n"
+                "数据，但测试日志混进了真实的 logs/<日期>.log。\n"
+                "【改动】\n"
+                "1. tests/conftest.py：import 期**无条件覆盖** HOME/USERPROFILE/APPDATA/LOCALAPPDATA\n"
+                "   到 TEMP 下的一次性沙箱（zpp011_pytest_home_*），ZPP011_LOG_DIR 默认指到沙箱日志目录；\n"
+                "   会话结束释放沙箱内的日志 handler 与审核库连接、删除沙箱并清理超期残留沙箱。\n"
+                "   无条件覆盖而非 setdefault：调用方传来的用户目录一律不信任。\n"
+                "2. core/logger.py：支持 ZPP011_LOG_DIR 环境变量（默认仍为相对路径 \"logs\"，\n"
+                "   行为完全不变），测试/门禁用它把日志指到沙箱。\n"
+                "3. tools/gui_smoke_offscreen.py：脚本自身隔离用户目录与日志目录（README 允许单独运行它，\n"
+                "   不依赖门禁或调用方），结束清理沙箱。\n"
+                "4. tools/pre_push_gate.py：给 ③pytest ④F01 ⑤GUI 冒烟三个子进程套同一层用户目录隔离，\n"
+                "   门禁本身不依赖每个子环节记得做。\n"
+                "5. tests/unit/test_profile_isolation.py（新增，3 例）：①全仓库用户目录推导出的路径常量\n"
+                "   （语法树扫描 + 手工登记的间接推导/按值抄送项 + 调用时解析函数）都落在系统临时目录内；\n"
+                "   ②子进程验证调用方指到的诱饵目录不会被写入。\n"
+                "【验证】仓库工作树与沙箱克隆各跑新测试 3 例全绿；克隆上改动前/改动后对照（同一诱饵目录）：\n"
+                "改动前 2 例失败且诱饵目录被写入（真实审核库、ZPP011 配置目录），改动后 3 例全绿、\n"
+                "诱饵目录无新增。\n"
+            ),
+        },
+        {
             "version": "v44.40",
             "date": "2026-12-12",
             "features": (

@@ -16,13 +16,34 @@ import datetime
 import io
 import os
 import re
+import shutil
 import sys
+import tempfile
 import traceback
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ.setdefault("QT_LOGGING_RULES", "*.debug=false")
+
+# 用户目录隔离（v44.41）：本脚本会真实构建 MainWindow，不隔离就会连真实的
+# ~/.zpp011_audit/audit.db、写 %APPDATA%\ZPP011\ 配置。README 写着可以单独运行本脚本
+#（python tools/gui_smoke_offscreen.py），所以隔离放脚本自己身上，不依赖门禁或调用方。
+_SMOKE_HOME = tempfile.mkdtemp(prefix="zpp011_smoke_home_")
+for _key, _sub in (("HOME", ""), ("USERPROFILE", ""), ("APPDATA", "Roaming"),
+                   ("LOCALAPPDATA", "Local")):
+    _dir = os.path.join(_SMOKE_HOME, "AppData", _sub) if _sub else _SMOKE_HOME
+    os.makedirs(_dir, exist_ok=True)
+    os.environ[_key] = _dir
+os.makedirs(os.path.join(_SMOKE_HOME, "logs"), exist_ok=True)
+os.environ["ZPP011_LOG_DIR"] = os.path.join(_SMOKE_HOME, "logs")
+
+
+def _cleanup_smoke_home():
+    try:
+        shutil.rmtree(_SMOKE_HOME, ignore_errors=True)
+    except Exception:
+        pass
 
 import pandas as pd
 from PySide6.QtWidgets import (
@@ -1135,4 +1156,8 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        code = main()
+    finally:
+        _cleanup_smoke_home()
+    sys.exit(code)

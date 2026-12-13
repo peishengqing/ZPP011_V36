@@ -1,15 +1,85 @@
 # -*- coding: utf-8 -*-
 """pytest 共享 fixtures"""
-import os, sys, tempfile, shutil
+import glob
+import os, sys, tempfile, shutil, time
 import pytest
 import pandas as pd
 import numpy as np
+
+
+# ---------------------------------------------------------------------------
+# 用户目录隔离（v44.41）：pytest 一启动就把「用户目录」整体指到一次性沙箱
+# ---------------------------------------------------------------------------
+# core/read_status.py、core/audit_evidence.py、core/quarantine_manager.py、
+# gui_pyside6/services/audit_service.py 等 11 处都在 **import 期** 把数据库/配置路径
+# 定死成 ~/.zpp011_audit/audit.db、%APPDATA%\ZPP011\...（tests/unit/test_profile_isolation.py
+# 的语法树扫描兜底）；其中多个模块是 `from core.read_status import DB_PATH` 按值抄的，
+# 单个测试 patch 单个 DB_PATH 挡不住。唯一可靠的做法是先把「用户目录」本身挪走，
+# 所以必须在任何 app 模块导入之前完成——conftest 是 pytest 导入的第一个项目内文件。
+# 2026-12-12 已实证：在仓库根目录直接跑过一个只 patch 了 DB_PATH 的测试，它照样连上了
+# 真实审核库（未写入数据，但连接与日志污染发生）。
+# 无条件覆盖而非 setdefault：调用方传来的 HOME/APPDATA 一律不信任，避免漏掉重定向。
+PROFILE_SANDBOX = tempfile.mkdtemp(prefix="zpp011_pytest_home_")
+_ROAMING = os.path.join(PROFILE_SANDBOX, "AppData", "Roaming")
+_LOCAL = os.path.join(PROFILE_SANDBOX, "AppData", "Local")
+_LOGS = os.path.join(PROFILE_SANDBOX, "logs")
+for _d in (_ROAMING, _LOCAL, _LOGS):
+    os.makedirs(_d, exist_ok=True)
+os.environ["HOME"] = PROFILE_SANDBOX
+os.environ["USERPROFILE"] = PROFILE_SANDBOX
+os.environ["APPDATA"] = _ROAMING
+os.environ["LOCALAPPDATA"] = _LOCAL
+# 应用日志目录默认是相对路径 "logs"（跟 CWD 走），在仓库根目录跑测试会混进真实的
+# logs/<日期>.log（v44.41 起支持显式指定 ZPP011_LOG_DIR）。
+os.environ.setdefault("ZPP011_LOG_DIR", _LOGS)
 
 
 # ---- Qt 无头测试基础设施（全 tests/ 共用，零新依赖）----
 # 不设这个变量时，无头机器上构造 QApplication 会真的开窗口；统一在此下沉，
 # 避免各测试文件自己写一遍（历史上只有个别文件设了）。
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def _sweep_stale_sandboxes(max_age_seconds=86400):
+    """清掉上次没删干净的沙箱：Windows 下进程退出前文件还被句柄占着，rmtree 删不完。"""
+    cutoff = time.time() - max_age_seconds
+    current = os.path.normcase(os.path.abspath(PROFILE_SANDBOX))
+    for path in glob.glob(os.path.join(tempfile.gettempdir(), "zpp011_pytest_home_*")):
+        if os.path.normcase(os.path.abspath(path)) == current:
+            continue
+        try:
+            if os.path.getmtime(path) < cutoff:
+                shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def _release_sandbox_handles():
+    """关掉落在沙箱里的文件句柄（日志 handler、审核库单例连接），好让沙箱能删掉。"""
+    import logging
+    prefix = os.path.normcase(os.path.abspath(PROFILE_SANDBOX)) + os.sep
+    loggers = [logging.getLogger()] + [
+        lg for lg in logging.Logger.manager.loggerDict.values()
+        if isinstance(lg, logging.Logger)
+    ]
+    for lg in loggers:
+        for handler in list(lg.handlers):
+            base = getattr(handler, "baseFilename", None)
+            if base and os.path.normcase(os.path.abspath(base)).startswith(prefix):
+                lg.removeHandler(handler)
+                handler.close()
+    read_status = sys.modules.get("core.read_status")
+    if read_status is not None:
+        try:
+            read_status.close_db()
+        except Exception:
+            pass
+
+
+def pytest_sessionfinish(session, exitstatus):
+    _release_sandbox_handles()
+    shutil.rmtree(PROFILE_SANDBOX, ignore_errors=True)
+    _sweep_stale_sandboxes()
 
 
 @pytest.fixture(scope="session")
