@@ -770,6 +770,9 @@ class DashboardController:
                 # 原表行号用于双击定位主表，data_id 为次级定位键，_read/fingerprint/
                 # 净偏差数量供已读标记与变更检测快照使用。
                 "原表行号", "data_id", "_read", "fingerprint", "净偏差数量",
+                # v44.50：看板加净偏差两列（净偏差数量已有，补净偏差率），
+                # 数据都来自主表 analyzer 净偏差抵消结果，看板只展示。
+                "净偏差率(%)",
             ]
             keep = [c for c in candidates if c in df.columns]
             sub = df[keep].copy() if keep else df.copy()
@@ -782,13 +785,25 @@ class DashboardController:
             QMessageBox.critical(self.mw, "错误", f"打开自动包偏差看板失败: {e}")
 
     def _auto_package_deviation_stats(self, df):
-        """自动包偏差看板的计数/合计（与看板内部同一口径：自动包物料 + 偏差数量 > 阈值）。
-        返回 (数量, 偏差数量合计)。无数据返回 (0, 0.0)。"""
+        """自动包偏差看板的未读数（v44.49 未读口径）/偏差数量合计（与看板内部同一口径）。
+        返回 (未读数量, 偏差数量合计)。无数据返回 (0, 0.0)。
+
+        未读口径（v44.49，裴哥 2026-12-14）：只数 _read==0 的自动包偏差行——
+        未读概览其它 6 行全是未读口径，唯独这行原来数全部偏差行，标完已读数字
+        纹丝不动（用户实测「未读概览的数据没有变」）。缺 _read 列（未做已读
+        体系的旧数据路径）时退回总数，行为不变。合计仍按全部入选行算（口径
+        说明用的量，不随已读变动）。
+        """
         rows = compute_auto_package_deviation_rows(df)
         if rows.empty:
             return 0, 0.0
         dev = rows["偏差数量"].astype(float)
-        return int(len(rows)), round(float(dev.sum()), 4)
+        total_sum = round(float(dev.sum()), 4)
+        if "_read" not in rows.columns:
+            return int(len(rows)), total_sum
+        import pandas as _pd
+        unread_mask = _pd.to_numeric(rows["_read"], errors="coerce").fillna(0) != 1
+        return int(unread_mask.sum()), total_sum
 
     def _show_unfed_dashboard(self):
         """手动打开未投料看板：整单零投料（该单所有组件行实际用量均为 0）的订单。

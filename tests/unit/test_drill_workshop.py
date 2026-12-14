@@ -125,11 +125,17 @@ def test_drill_to_workshop_returns_false_when_mw_none():
 
 # ------------------------------------------------------- 结构护栏
 def test_all_drill_dashboards_close_on_success():
-    """下钻看板回调都必须含 self.accept()，否则模态窗口会挡住主表。
+    """下钻看板回调都必须走 link_stash_accept（v44.48 统一登记 + accept），否则模态窗口挡住主表。
 
     v44.15：原 neg/pos/semi 三个 DashboardDialog 已作为死代码删除（其现役形态
     为 DashboardShell + Content，关闭由 shell 负责，不走 QDialog.accept()），
     故本护栏只覆盖仍在用的 QDialog 下钻看板。
+
+    v44.48：入口形态从 `self.accept() if drill_to_workshop(...)` 收敛为
+    `link_stash_accept(self, self.main_window) if drill_to_workshop(...)`——accept 收进
+    共用函数内部（先登记 _link_return_board 再 accept），清除联动横幅才弹得回看板。
+    同时把 5 个模态看板的「双击定位」入口也纳入护栏：必须 import 并调用
+    link_stash_accept（漏接的新看板会被这行抓住）。
     """
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     files = [
@@ -139,5 +145,14 @@ def test_all_drill_dashboards_close_on_success():
         p = os.path.join(root, 'gui_pyside6', 'dialogs', name)
         with open(p, encoding='utf-8') as f:
             src = f.read()
-        assert 'self.accept() if drill_to_workshop(' in src, \
-            '%s 下钻成功后未关闭看板' % name
+        assert 'link_stash_accept(self, self.main_window)' in src, \
+            '%s 下钻入口未走 link_stash_accept（v44.48 统一登记）' % name
+        assert 'drill_to_workshop(self.main_window' in src, \
+            '%s 下钻成功后未钻取车间' % name
+    for name in files + ['quarantine_dialog.py', 'unfed_dashboard_dialog.py',
+                         'auto_package_deviation_dialog.py']:
+        p = os.path.join(root, 'gui_pyside6', 'dialogs', name)
+        with open(p, encoding='utf-8') as f:
+            src = f.read()
+        assert 'link_stash_accept' in src, \
+            '%s 双击定位入口未接 link_stash_accept（清除联动弹不回）' % name

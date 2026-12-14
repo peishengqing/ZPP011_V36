@@ -39,7 +39,7 @@ from gui_pyside6.utils.board_empty_hint import set_empty_hint
 from gui_pyside6.utils.board_layouts import BoardLayoutManager
 from gui_pyside6.utils.column_filter import ColumnFilterController
 from gui_pyside6.utils.icons import make_button
-from gui_pyside6.utils.locate import locate_row
+from gui_pyside6.utils.locate import locate_row, link_stash_accept
 from gui_pyside6.utils.row_number_gutter import enable_row_numbers
 from gui_pyside6.utils.table_autofit import install_adaptive, get_adaptive
 from gui_pyside6.utils.excel_autofit import to_excel_autofit
@@ -683,8 +683,10 @@ class UnfedDashboardDialog(QDialog):
         df = model.getDataFrame()
         if index.row() >= len(df):
             return
-        locate_row(self.main_window, df.iloc[index.row()], parent=self, link_source="未投料看板")
-        self.accept()
+        # v44.48：定位成功才登记召回目标再关窗（link_stash_accept 内部 accept），
+        # 清除联动横幅时 _recall_stashed_board 才弹得回本看板；定位失败留在看板看提示。
+        link_stash_accept(self, self.main_window) if locate_row(
+            self.main_window, df.iloc[index.row()], parent=self, link_source="未投料看板") else None
 
     def export_excel(self):
         """导出当前页签筛选后的视图（剔除内部定位列）。"""

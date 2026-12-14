@@ -32,7 +32,7 @@ from core.auto_quarantine import load_auto_quarantine_config
 from core.read_status import save_read_status_batch
 from gui_pyside6.services.data_service import snapshot_qty_for, snapshot_note_for, snapshot_net_for
 from gui_pyside6.widgets.toast import toast
-from gui_pyside6.utils.locate import locate_row
+from gui_pyside6.utils.locate import locate_row, link_stash_accept
 from gui_pyside6.utils.table_sort import enable_click_sort
 from gui_pyside6.widgets.sort_badge_header import SortBadgeHeader
 from gui_pyside6.utils.column_filter import ColumnFilterController
@@ -1407,8 +1407,10 @@ class QuarantineDialog(QDialog):
         df = self.source_model.getDataFrame()
         if index.row() >= len(df):
             return
-        locate_row(self.main_window, df.iloc[index.row()], parent=self, link_source="隔离区")
-        self.accept()
+        # v44.48：定位成功才登记召回目标再关窗（link_stash_accept 内部 accept），
+        # 清除联动横幅时 _recall_stashed_board 才弹得回本看板；定位失败留在看板看提示。
+        link_stash_accept(self, self.main_window) if locate_row(
+            self.main_window, df.iloc[index.row()], parent=self, link_source="隔离区") else None
 
     def export_excel(self):
         path, _ = QFileDialog.getSaveFileName(self, "导出隔离区列表", "隔离区数据.xlsx", "Excel files (*.xlsx)")

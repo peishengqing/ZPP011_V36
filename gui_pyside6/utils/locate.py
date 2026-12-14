@@ -122,6 +122,33 @@ def drill_to_workshop(main_window, record, link_source=""):
         return False
 
 
+def link_stash_accept(dialog, main_window):
+    """模态看板联动成功关窗前的统一登记（v44.48）。
+
+    把看板登记为主窗口的召回目标（_link_return_board）再 accept()：主表点
+    「清除」联动横幅时 _clear_link_drilldown → _recall_stashed_board 会把看板
+    show() 弹回（筛选/排序/已读状态都在，关窗只是隐藏不销毁）。
+
+    背景：非模态看板让位时经 handoff_to_main → _stash_board 自动登记；
+    模态 exec() 的看板（替代料/偏差率预警/隔离区/未投料/自动包偏差）直接
+    accept() 关窗、不登记 → 清除联动只还原筛选、看板回不来（v44.47 先补了
+    自动包，本版抽成共用函数，全部模态看板统一接它，新看板一行接入不遗漏）。
+
+    dialog 或 main_window 为 None / 主窗口无登记位（纯 mock 测试）时安全跳过，
+    仍会 accept()；登记失败绝不吞掉关窗动作。
+    """
+    try:
+        if dialog is not None and main_window is not None:
+            main_window._link_return_board = dialog
+    except Exception:
+        import traceback
+        traceback.print_exc()
+    try:
+        dialog.accept()
+    except Exception:
+        pass
+
+
 def compute_mom_badge(df):
     """从看板 df 的「订单日期」派生本期期段与环比角标文本。
     返回 (period_text, badge_text, has_prev)。

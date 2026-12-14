@@ -2459,10 +2459,13 @@ class MainWindow(QMainWindow):
         # v44.42：第 7 行——自动包偏差（自动包物料自身偏差数量 > 10kg），行级视图，
         # 口径与自动包偏差看板内部同源（compute_auto_package_deviation_rows）；
         # 计数 = 自动包且偏差数量 > 10kg 的主表行数，点「查看」打开看板。
+        # v44.49：计数改未读口径（_read==0 的行数，与未读概览其它行同口径——
+        # 原来数全部偏差行，标完已读数字纹丝不动，用户实测「数据没有变」），
+        # 标注同步写明「未读·」，点「查看」进看板仍看全量、状态筛选可切未读/已读。
         auto_pkg_cnt, auto_pkg_sum = self.dashboard_controller._auto_package_deviation_stats(df)
         items.append({
             "icon": "gauge", "label": "自动包偏差", "count": auto_pkg_cnt,
-            "suffix": "偏差超10kg",
+            "suffix": "未读·偏差超10kg",
             "callback": self._show_auto_package_deviation_dialog,
         })
         return items

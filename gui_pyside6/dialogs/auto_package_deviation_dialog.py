@@ -34,7 +34,7 @@ from gui_pyside6.components import dialog_chrome
 from utils.theme_manager import Thm
 from core.read_status import save_read_status_batch
 from gui_pyside6.services.data_service import build_data_id, snapshot_qty_for, snapshot_note_for, snapshot_net_for
-from gui_pyside6.utils.locate import locate_row, drill_to_workshop
+from gui_pyside6.utils.locate import locate_row, drill_to_workshop, link_stash_accept
 
 # 看板统一美化（v43.299 方案C）
 try:
@@ -66,26 +66,37 @@ def _records_of(rows):
 
 
 # 表头名与主表列名对齐：主表列是「偏差数量」，表头显示为「偏差数量(kg)」；
+# 「净偏差数量」主表列名不带单位，表头显示「净偏差数量(kg)」，同样须映射
+# （v44.50，v44.44 偏差数量整列空白同款坑：不映射则 r.get 取不到键、整列空）；
+# 「净偏差率(%)」表头与主表列名一致，无需映射。
 # 「已读」列键是内部列 _read（0/1），显示与导出统一转成 已读/未读 中文（v44.46）。
-_HEADER_ALIAS = {"偏差数量(kg)": "偏差数量", "已读": "_read"}
+_HEADER_ALIAS = {"偏差数量(kg)": "偏差数量", "净偏差数量(kg)": "净偏差数量",
+                 "已读": "_read"}
 
 # 自动包识别：物料名称含「自动包」（散货食物类物料）。
 _AUTO_PKG_KEYWORD = "自动包"
 
 # 主表列候选：set_data 时只保留存在的列；「偏差数量」缺失则无数据（无偏差无从判断）。
+# v44.50：「净偏差数量」「净偏差率(%)」是主表 analyzer 净偏差抵消算好的列
+#（替代料抵扣后的净值，未配对时 = 偏差数量本身）——看板只展示不重算，
+# 缺列时显示空白、不影响筛选口径。
 _COL_CANDIDATES = [
     "订单日期", "流程订单", "工厂", "工厂名称", "车间",
     "产品物料描述", "物料编码", "物料名称", "单位",
-    "定额", "实际", "偏差数量", "偏差率(%)", "偏差金额(含税)", "备注",
+    "定额", "实际", "偏差数量", "净偏差数量", "偏差率(%)", "净偏差率(%)",
+    "偏差金额(含税)", "备注",
 ]
 
 # 表头：物料自身偏差视角，自动包标识列放表尾（与翻箱看板同款：新列只追加在表尾）
 # v44.46：「已读」列插在「是否自动包」之前，显示 已读/未读 状态（数据键是内部列 _read 的 0/1）。
+# v44.50：「净偏差数量(kg)」「净偏差率(%)」紧跟「偏差数量(kg)」之后（v44.10 列位惯例：
+# 净口径列贴毛口径列），看替代料抵扣后的净影响，不用手算。
 _HEADERS = ["订单日期", "流程订单", "工厂", "车间", "产品物料描述", "物料编码",
-            "物料名称", "单位", "定额", "实际", "偏差数量(kg)", "偏差率(%)",
+            "物料名称", "单位", "定额", "实际", "偏差数量(kg)", "净偏差数量(kg)",
+            "净偏差率(%)", "偏差率(%)",
             "偏差金额(含税)", "备注", "已读", "是否自动包"]
 
-_TABLE_WIDTHS = [90, 100, 90, 70, 240, 120, 200, 60, 90, 90, 130, 110, 160, 200, 50, 110]
+_TABLE_WIDTHS = [90, 100, 90, 70, 240, 120, 200, 60, 90, 90, 130, 130, 110, 110, 160, 200, 50, 110]
 
 
 def _is_read(r):
@@ -474,19 +485,15 @@ class AutoPackageDeviationDialog(QDialog):
                 self._accept_with_recall()
 
     def _accept_with_recall(self):
-        """联动成功关窗前，把本看板登记为主窗口的召回目标（v44.47）。
+        """联动成功关窗前的统一登记（v44.48 改调共用 link_stash_accept）。
 
-        双击定位 / 右键下钻都走这里：accept() 关窗前把 self 挂到
-        main_window._link_return_board，主表点「清除」联动横幅时
+        双击定位 / 右键下钻都走这里：把 self 登记到
+        main_window._link_return_board 再 accept()，主表点「清除」联动横幅时
         _clear_link_drilldown → _recall_stashed_board 会 show() 本看板弹回，
-        筛选 / 排序 / 已读状态都还在（与负损等非模态看板的让位→召回同款机制）。
-
-        不登记的话，自动包看板是模态 exec()+accept()，关窗后 _link_return_board
-        一直是 None，清除联动只会还原筛选、看板不会回来（用户实测报的 bug）。
+        筛选 / 排序 / 已读状态都在。登记逻辑收敛到 locate.link_stash_accept
+        （全部模态看板共用，新看板一行接入不遗漏）。
         """
-        if self.main_window is not None:
-            self.main_window._link_return_board = self
-        self.accept()
+        link_stash_accept(self, self.main_window)
 
     def _rows_as_df(self):
         """当前筛选行 → DataFrame。

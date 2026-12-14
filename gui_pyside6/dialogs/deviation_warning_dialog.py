@@ -31,7 +31,7 @@ from core.read_status import save_read_status, save_read_status_batch
 from core.quarantine_manager import add_quarantine_batch, remove_quarantine
 from gui_pyside6.services.data_service import snapshot_qty_for, snapshot_note_for, snapshot_net_for, build_data_id
 from gui_pyside6.widgets.toast import toast
-from gui_pyside6.utils.locate import locate_row, drill_to_workshop, compute_mom_badge
+from gui_pyside6.utils.locate import locate_row, drill_to_workshop, link_stash_accept, compute_mom_badge
 from gui_pyside6.utils.table_sort import enable_click_sort
 from gui_pyside6.widgets.sort_badge_header import SortBadgeHeader
 from gui_pyside6.utils.column_filter import ColumnFilterController
@@ -1517,7 +1517,8 @@ class DeviationWarningDialog(QDialog):
                 _rec = _df_drill.iloc[selected_rows[0]]
                 _drill = add_icon_action(menu, "🔍 下钻该车间（主表筛选）")
                 _drill.triggered.connect(
-                    lambda: self.accept() if drill_to_workshop(self.main_window, _rec, "偏差率预警") else None)
+                    lambda: link_stash_accept(self, self.main_window)
+                    if drill_to_workshop(self.main_window, _rec, "偏差率预警") else None)
             except Exception:
                 pass
         menu.exec_(self.table_view.viewport().mapToGlobal(pos))
@@ -1954,8 +1955,10 @@ class DeviationWarningDialog(QDialog):
             return
         df = self.source_model.getDataFrame()
         if index.row() < len(df):
-            locate_row(self.main_window, df.iloc[index.row()], parent=self, link_source="偏差率预警")
-            self.accept()
+            # v44.48：定位成功才登记召回目标再关窗（link_stash_accept 内部 accept），
+            # 清除联动横幅时 _recall_stashed_board 才弹得回本看板。
+            link_stash_accept(self, self.main_window) if locate_row(
+                self.main_window, df.iloc[index.row()], parent=self, link_source="偏差率预警") else None
 
     # -----------------------------------------------------------
     # 复制选中单元格
