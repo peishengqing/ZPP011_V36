@@ -16,12 +16,14 @@ auto_package_deviation_dialog.py — 自动包偏差看板
 - 空数据、缺必要列都要明确告诉用户，不静默返回空。
 """
 import os
+import traceback
 
+import pandas as pd
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QHeaderView,
     QHBoxLayout, QLabel, QMessageBox, QPushButton, QTableWidget,
-    QTableWidgetItem, QVBoxLayout,
+    QTableWidgetItem, QVBoxLayout, QMenu,
 )
 
 from gui_pyside6.utils.board_empty_hint import NO_DATA_TEXT, set_empty_hint
@@ -30,6 +32,9 @@ from gui_pyside6.utils.board_layouts import BoardLayoutManager, open_board_colum
 from gui_pyside6.widgets.toast import toast
 from gui_pyside6.components import dialog_chrome
 from utils.theme_manager import Thm
+from core.read_status import save_read_status_batch
+from gui_pyside6.services.data_service import build_data_id, snapshot_qty_for, snapshot_note_for, snapshot_net_for
+from gui_pyside6.utils.locate import locate_row, drill_to_workshop
 
 # 看板统一美化（v43.299 方案C）
 try:
@@ -158,6 +163,18 @@ class AutoPackageDeviationDialog(QDialog):
         top.addSpacing(12)
         top.addWidget(self.lbl_count)
 
+        self.btn_batch_read = QPushButton("批量标记已读")
+        self.btn_batch_read.setMinimumWidth(100)
+        self.btn_batch_read.clicked.connect(self.batch_mark_read)
+        top.addWidget(self.btn_batch_read)
+
+        self.btn_batch_unread = QPushButton("批量标记未读")
+        self.btn_batch_unread.setMinimumWidth(100)
+        self.btn_batch_unread.clicked.connect(self.batch_mark_unread)
+        top.addWidget(self.btn_batch_unread)
+
+        top.addSpacing(16)
+
         self.btn_export = QPushButton("导出当前视图")
         self.btn_export.clicked.connect(self._on_export)
         top.addWidget(self.btn_export)
@@ -171,6 +188,9 @@ class AutoPackageDeviationDialog(QDialog):
 
         # 主表
         self.table_view = self._make_table(_HEADERS, _TABLE_WIDTHS)
+        self.table_view.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table_view.customContextMenuRequested.connect(self.show_context_menu)
+        self.table_view.doubleClicked.connect(self.on_double_click)
         self._restore_saved_column_order()
         layout.addWidget(self.table_view, 1)
 
@@ -181,7 +201,6 @@ class AutoPackageDeviationDialog(QDialog):
             if saved:
                 BoardLayoutManager.restore_column_order(self.table_view, saved)
         except Exception:
-            import traceback
             traceback.print_exc()
 
     def _open_column_order(self):
@@ -293,6 +312,188 @@ class AutoPackageDeviationDialog(QDialog):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 table.setItem(i, j, item)
 
+    # ------------------------------------------------------------------ 右键菜单与交互
+    def show_context_menu(self, pos):
+        """右键菜单：标记已读/未读、下钻该车间（主表联动筛选）"""
+        row = self.table_view.rowAt(pos.y())
+        if row < 0:
+            return
+
+        selected_rows = [idx.row() for idx in self.table_view.selectionModel().selectedRows() if idx.row() == row]
+        if not selected_rows:
+            # 点击未选中区域，只选这一行
+            self.table_view.clearSelection()
+            self.table_view.selectRow(row)
+            selected_rows = [row]
+
+        menu = QMenu()
+        mark_read_action = menu.addAction("✅ 标记为已读（选中行）")
+        mark_read_action.triggered.connect(
+            lambda: self._mark_selected_rows_read(selected_rows)
+        )
+        mark_unread_action = menu.addAction("⭕ 标记为未读（选中行）")
+        mark_unread_action.triggered.connect(
+            lambda: self._mark_selected_rows_unread(selected_rows)
+        )
+
+        # 联动：下钻该车间到主表（与偏差率预警看板同款，成功后关窗让主表可见）
+        menu.addSeparator()
+        if 0 <= row < len(self._rows):
+            _rec = self._rows[row]
+            drill_action = menu.addAction("🔍 下钻该车间（主表筛选）")
+            drill_action.triggered.connect(
+                lambda: self.accept() if drill_to_workshop(
+                    self.main_window, _rec, "自动包偏差") else None)
+
+        menu.exec_(self.table_view.viewport().mapToGlobal(pos))
+
+    def on_double_click(self, index):
+        """双击看板行 → 定位主表对应行 + 联动钻取（原表行号/data_id 优先）。
+
+        与偏差率预警看板 on_double_click 同款：先 locate_row 选中主表行并挂联动横幅，
+        再 accept() 关窗——看板是模态窗，不关会挡住主表，用户以为"没反应"。
+        """
+        if not index.isValid():
+            return
+        row = index.row()
+        if row < len(self._rows):
+            if locate_row(self.main_window, self._rows[row], parent=self,
+                          link_source="自动包偏差"):
+                self.accept()
+
+    def _rows_as_df(self):
+        """当前筛选行 → DataFrame。
+
+        快照工具函数（build_data_id / snapshot_qty_for / snapshot_note_for /
+        snapshot_net_for）内部一律按 df.columns 取列，必须传 DataFrame；
+        而 self._rows 是 _records_of() 留下的 list[dict]，直接传会抛
+        'list' object has no attribute 'columns'。这里统一转换一次。
+        """
+        return pd.DataFrame(self._rows) if self._rows else None
+
+    def _mark_selected_rows_read(self, rows):
+        """标记所有选中行为已读（右键菜单）"""
+        rows_df = self._rows_as_df()
+        if rows_df is None or rows_df.empty:
+            return
+        records = []
+        changed_ids = set()
+        count = 0
+        for r in rows:
+            if r >= len(rows_df):
+                continue
+            rs = rows_df.iloc[r]
+            data_id = rs.get('data_id')
+            if not data_id or (isinstance(data_id, float) and pd.isna(data_id)):
+                data_id = build_data_id(rs, rows_df)
+            if not data_id:
+                continue
+            ok, already, fingerprint = self._sync_main_df(data_id, 1)
+            if ok and not already:
+                qty = snapshot_qty_for(rows_df, data_id)
+                note = snapshot_note_for(rows_df, data_id)
+                net = snapshot_net_for(rows_df, data_id)
+                records.append((data_id, 1, fingerprint, qty, note, None, 'manual', net))
+                changed_ids.add(data_id)
+                count += 1
+        if records:
+            save_read_status_batch(records)
+        self._refresh_main_table_once()
+        if changed_ids and self.original_df is not None and 'data_id' in self.original_df.columns:
+            orig_mask = self.original_df['data_id'].isin(changed_ids)
+            if orig_mask.any():
+                self.original_df.loc[orig_mask, '_read'] = 1
+        self._apply_filter()
+        toast(f"✅ 已标记 {count} 条为已读", parent=self)
+
+    def _mark_selected_rows_unread(self, rows):
+        """标记所有选中行为未读（右键菜单）"""
+        rows_df = self._rows_as_df()
+        if rows_df is None or rows_df.empty:
+            return
+        records = []
+        changed_ids = set()
+        count = 0
+        for r in rows:
+            if r >= len(rows_df):
+                continue
+            rs = rows_df.iloc[r]
+            data_id = rs.get('data_id')
+            if not data_id or (isinstance(data_id, float) and pd.isna(data_id)):
+                data_id = build_data_id(rs, rows_df)
+            if not data_id:
+                continue
+            ok, already, fingerprint = self._sync_main_df(data_id, 0)
+            if ok and not already:
+                qty = snapshot_qty_for(rows_df, data_id)
+                note = snapshot_note_for(rows_df, data_id)
+                net = snapshot_net_for(rows_df, data_id)
+                records.append((data_id, 0, fingerprint, qty, note, None, 'manual', net))
+                changed_ids.add(data_id)
+                count += 1
+        if records:
+            save_read_status_batch(records)
+        self._refresh_main_table_once()
+        if changed_ids and self.original_df is not None and 'data_id' in self.original_df.columns:
+            orig_mask = self.original_df['data_id'].isin(changed_ids)
+            if orig_mask.any():
+                self.original_df.loc[orig_mask, '_read'] = 0
+        self._apply_filter()
+        toast(f"⭕ 已标记 {count} 条为未读", parent=self)
+
+    def _sync_main_df(self, data_id, read_value):
+        """同步主表内存中的已读状态（仅改内存，不做落盘和 UI 重建）"""
+        main_df = self.main_window._get_master_df()
+        if main_df is None:
+            return False, False, ''
+
+        if 'data_id' not in main_df.columns:
+            if '工厂' in main_df.columns:
+                main_df['data_id'] = (
+                    main_df['工厂'].astype(str) + '|' +
+                    main_df['订单日期'].astype(str) + '|' +
+                    main_df['流程订单'].astype(str) + '|' +
+                    main_df['物料编码'].astype(str)
+                )
+            elif all(c in main_df.columns for c in ['订单日期', '流程订单', '物料编码']):
+                main_df['data_id'] = (
+                    main_df['订单日期'].astype(str) + "|" +
+                    main_df['流程订单'].astype(str) + "|" +
+                    main_df['物料编码'].astype(str)
+                )
+            else:
+                return False, False, ''
+            self.main_window.view_model.df = main_df
+
+        if 'data_id' not in main_df.columns:
+            return False, False, ''
+
+        if '_read' not in main_df.columns:
+            main_df['_read'] = 0
+            self.main_window.view_model.df = main_df
+
+        mask = main_df['data_id'] == data_id
+        if not mask.any():
+            return False, False, ''
+        idx = main_df[mask].index[0]
+        current_val = main_df.at[idx, '_read']
+        if current_val == read_value:
+            return True, True, ''  # 已经是目标状态
+        main_df.at[idx, '_read'] = read_value
+        fingerprint = main_df.at[idx, 'fingerprint'] if 'fingerprint' in main_df.columns else ''
+        self.main_window.view_model.df = main_df
+        return True, False, fingerprint
+
+    def _refresh_main_table_once(self):
+        """循环外统一重建主表（只调用一次，避免逐行重建，大幅提升连续标记性能）"""
+        main_df = self.main_window.view_model.df
+        if main_df is None:
+            return
+        if hasattr(self.main_window, 'source_model') and self.main_window.source_model:
+            self.main_window.source_model.setDataFrame(main_df)
+            if hasattr(self.main_window, '_apply_column_visibility_by_name'):
+                self.main_window._apply_column_visibility_by_name()
+
     # ------------------------------------------------------------------ 导出
     def _on_export(self):
         rows = self._rows
@@ -311,10 +512,20 @@ class AutoPackageDeviationDialog(QDialog):
             pd.DataFrame(rows, columns=_HEADERS).to_excel(path, index=False)
             QMessageBox.information(self, "已导出", "已导出 %d 行到:\n%s" % (len(rows), path))
         except Exception as e:
-            import traceback
             traceback.print_exc()
             QMessageBox.critical(self, "导出失败", str(e))
 
     def _record_for_tab(self):
         """单表视图的导出键，返回列列表（与表头一致）。"""
         return list(_HEADERS)
+
+    def batch_mark_read(self):
+        """批量标记已读"""
+        selected_rows = [idx.row() for idx in self.table_view.selectionModel().selectedRows()]
+        self._mark_selected_rows_read(selected_rows)
+
+    def batch_mark_unread(self):
+        """批量标记未读"""
+        selected_rows = [idx.row() for idx in self.table_view.selectionModel().selectedRows()]
+        self._mark_selected_rows_unread(selected_rows)
+

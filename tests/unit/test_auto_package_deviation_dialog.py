@@ -146,3 +146,101 @@ def test_rows_and_stats_consistent(qapp):
     assert d.table_view.rowCount() == len(rows), \
         "看板行数必须与纯函数口径一致（避免数与板对不上）"
     d.deleteLater()
+
+
+# ---------------------------------------------------------------- 联动 + 标记回归
+def test_batch_mark_read_no_columns_error(qapp, monkeypatch):
+    """回归：批量标记已读不得抛 'list' object has no attribute 'columns'。
+
+    根因：self._rows 是 list[dict]，而 build_data_id / snapshot_* 内部按 df.columns
+    取列。修复后统一经 _rows_as_df() 转成 DataFrame 再传入。
+    """
+    df = _df()
+    df["data_id"] = ["row-%d" % i for i in range(len(df))]
+    master = df.copy()
+
+    class _VM:
+        def __init__(self, d):
+            self.df = d
+
+    class _SM:
+        def setDataFrame(self, d):
+            self.last = d
+
+    class _MW:
+        def __init__(self, d):
+            self.view_model = _VM(d.copy())
+            self.source_model = _SM()
+            self._master = d.copy()
+
+        def _get_master_df(self):
+            return self._master
+
+        def _apply_column_visibility_by_name(self):
+            pass
+
+    mw = _MW(master)
+    saved = []
+    monkeypatch.setattr(
+        "gui_pyside6.dialogs.auto_package_deviation_dialog.save_read_status_batch",
+        lambda recs: saved.append(recs))
+    monkeypatch.setattr(
+        "gui_pyside6.dialogs.auto_package_deviation_dialog.toast",
+        lambda *a, **k: None)
+
+    d = AutoPackageDeviationDialog(df, mw)
+    d.table_view.selectAll()
+    d.batch_mark_read()  # 关键：不得抛 AttributeError
+
+    assert saved and len(saved[0]) == 4, "4 条入选行都应生成已读记录"
+    assert all(rec[1] == 1 for rec in saved[0]), "批量标记应全部为已读(1)"
+    d.deleteLater()
+
+
+def test_double_click_and_drill_wired(qapp, monkeypatch):
+    """回归：双击定位 + 右键「下钻该车间」两条联动入口都已接上。"""
+    d = AutoPackageDeviationDialog(_df(), None)
+
+    seen = {}
+
+    def fake_locate(mw, rec, parent=None, link_source=""):
+        seen["locate"] = link_source
+        return True
+
+    monkeypatch.setattr(
+        "gui_pyside6.dialogs.auto_package_deviation_dialog.locate_row", fake_locate)
+    monkeypatch.setattr(d, "accept", lambda: seen.__setitem__("accept", True))
+
+    idx = d.table_view.model().index(0, 0)
+    d.on_double_click(idx)
+    assert seen.get("locate") == "自动包偏差", "双击应带 link_source=自动包偏差 定位主表"
+    assert seen.get("accept") is True, "双击定位成功后应关窗让主表可见"
+
+    # 右键菜单应含下钻项
+    menu_texts = []
+
+    class _Signal:
+        def connect(self, fn):
+            pass
+
+    class _Action:
+        def __init__(self):
+            self.triggered = _Signal()
+
+    class _Menu:
+        def addAction(self, text):
+            menu_texts.append(text)
+            return _Action()
+
+        def addSeparator(self):
+            pass
+
+        def exec_(self, p):
+            pass
+
+    monkeypatch.setattr(
+        "gui_pyside6.dialogs.auto_package_deviation_dialog.QMenu", _Menu)
+    rect = d.table_view.visualRect(idx)
+    d.show_context_menu(rect.center())
+    assert any("下钻" in t for t in menu_texts), "右键菜单应含「下钻该车间」"
+    d.deleteLater()

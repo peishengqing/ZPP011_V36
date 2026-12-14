@@ -766,9 +766,16 @@ class DashboardController:
                 "订单日期", "流程订单", "工厂", "工厂名称", "车间",
                 "产品物料描述", "物料编码", "物料名称", "单位",
                 "定额", "实际", "偏差数量", "偏差率(%)", "偏差金额(含税)", "备注",
+                # 联动定位 + 标记快照所需（与偏差率预警看板同款保列口径）：
+                # 原表行号用于双击定位主表，data_id 为次级定位键，_read/fingerprint/
+                # 净偏差数量供已读标记与变更检测快照使用。
+                "原表行号", "data_id", "_read", "fingerprint", "净偏差数量",
             ]
             keep = [c for c in candidates if c in df.columns]
             sub = df[keep].copy() if keep else df.copy()
+            # 原表行号未在主表预置时，用主表 index 注入（双击定位第一优先级）
+            if "原表行号" not in sub.columns:
+                sub["原表行号"] = sub.index
             dialog = AutoPackageDeviationDialog(sub, self.mw)
             dialog.exec()
         except Exception as e:
