@@ -138,7 +138,8 @@ class AutoPackageDeviationDialog(QDialog):
         self.original_df = df.copy() if df is not None else None
         self._workshop_filter = "全部"
         self._workshop_col = None
-        self._rows = []        # 筛选后的行（含「是否自动包」列）
+        self._sort_mode = 0    # 0=|偏差数量|降序 1=升序 2=订单日期新→旧（v44.45 数据层排序）
+        self._rows = []        # 筛选+排序后的行（含「是否自动包」列）
         self._all_rows = []    # 全量筛选行（用于车间下拉）
         self._build_ui()
         self._load(df)
@@ -171,6 +172,18 @@ class AutoPackageDeviationDialog(QDialog):
         self.cmb_workshop.setMinimumWidth(120)
         self.cmb_workshop.currentTextChanged.connect(self._on_workshop_changed)
         top.addWidget(self.cmb_workshop)
+
+        # 排序（数据层预排，v44.45）：点列头排序已关（Qt 物理行重排与数据源脱钩，
+        # 标记/双击/下钻全作用到错行——用户实测"点了排序之后就乱套"）；排序改在
+        # Python 层排完再填表，行号映射永远正确。默认按 |偏差数量| 降序——最超标的排最前。
+        top.addWidget(QLabel("排序:"))
+        self.cmb_sort = QComboBox()
+        self.cmb_sort.setMinimumWidth(120)
+        self.cmb_sort.addItem("偏差量 大→小")
+        self.cmb_sort.addItem("偏差量 小→大")
+        self.cmb_sort.addItem("订单日期 新→旧")
+        self.cmb_sort.currentIndexChanged.connect(self._on_sort_changed)
+        top.addWidget(self.cmb_sort)
 
         self.lbl_count = QLabel("")
         self.lbl_count.setStyleSheet("color:%s; font-weight:bold;" % Thm.color("text"))
@@ -228,8 +241,12 @@ class AutoPackageDeviationDialog(QDialog):
         enable_row_numbers(t)
         t.setEditTriggers(QAbstractItemView.NoEditTriggers)
         t.setSelectionBehavior(QAbstractItemView.SelectRows)
+        t.setSelectionMode(QAbstractItemView.ExtendedSelection)  # v44.45: Ctrl/Shift 多选，批量标记才能作用多行
         t.setAlternatingRowColors(True)
-        t.setSortingEnabled(True)
+        # v44.45：关闭点列头排序——Qt 只会把物理行重排，数据源 self._rows 不动，
+        # 之后标记/双击/下钻全按错行（用户实测"点了排序之后就乱套"）。
+        # 排序改在数据层做（_apply_sort），行号映射永远正确。
+        t.setSortingEnabled(False)
         hh = t.horizontalHeader()
         hh.setSectionResizeMode(QHeaderView.Interactive)
         hh.setSectionsMovable(True)   # v44.26 同款：表头可拖动（拖动即落盘）
@@ -279,13 +296,41 @@ class AutoPackageDeviationDialog(QDialog):
         self._workshop_filter = self.cmb_workshop.currentText()
         self._apply_filter()
 
+    def _on_sort_changed(self, *_):
+        self._sort_mode = self.cmb_sort.currentIndex()
+        self._apply_filter()
+
+    @staticmethod
+    def _dev_abs(r):
+        """|偏差数量|，非数值 → -1（永远沉底，不影响正常行排序）。"""
+        try:
+            v = float(r.get("偏差数量"))
+        except (TypeError, ValueError):
+            return -1.0
+        return abs(v) if v == v else -1.0  # NaN 检查（v != v）
+
+    @staticmethod
+    def _date_str(r):
+        """订单日期 → 可比较字符串（字典序=时间序，ISO 格式天然成立）。"""
+        return str(r.get("订单日期", ""))
+
+    def _apply_sort(self, records):
+        """数据层排序（v44.45）：排完再填表，物理行号与记录顺序永远一致。
+        替代点列头排序——Qt 物理行重排不通知数据源，行号映射必坏。"""
+        if self._sort_mode == 1:
+            return sorted(records, key=self._dev_abs)
+        if self._sort_mode == 2:
+            return sorted(records, key=self._date_str, reverse=True)
+        return sorted(records, key=self._dev_abs, reverse=True)  # 默认 0
+
     def _apply_filter(self):
         records = _records_of(self._all_rows)
         if self._workshop_filter == "全部":
-            self._rows = list(records)
+            rows = list(records)
         else:
-            self._rows = [r for r in records
-                          if str(r.get("车间", "")) == self._workshop_filter]
+            rows = [r for r in records
+                   if str(r.get("车间", "")) == self._workshop_filter]
+        self._rows = self._apply_sort(rows)
         self._refresh_tables()
         self._refresh_count_label()
 
@@ -333,9 +378,11 @@ class AutoPackageDeviationDialog(QDialog):
         if row < 0:
             return
 
-        selected_rows = [idx.row() for idx in self.table_view.selectionModel().selectedRows() if idx.row() == row]
-        if not selected_rows:
-            # 点击未选中区域，只选这一行
+        # v44.45：右键点中的行在选区里 → 标记**全部**选中行（原 `idx.row() == row`
+        # 过滤只留点击那一行，多选也白选，用户实测"选中多行只能已读一行"）。
+        selected_rows = sorted(idx.row() for idx in self.table_view.selectionModel().selectedRows())
+        if not selected_rows or row not in selected_rows:
+            # 点击未选中区域：只选并标记这一行
             self.table_view.clearSelection()
             self.table_view.selectRow(row)
             selected_rows = [row]

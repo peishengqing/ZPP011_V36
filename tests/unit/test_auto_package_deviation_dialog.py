@@ -12,7 +12,8 @@ import sys
 
 import pandas as pd
 import pytest
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtCore import QItemSelectionModel
+from PySide6.QtWidgets import QAbstractItemView, QMessageBox
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
@@ -89,12 +90,13 @@ def test_shows_only_big_auto_package_rows(board):
 
 
 def test_negative_deviation_included(qapp):
-    """负偏差同样按绝对值判断：绝对值>10 的负偏差入选，绝对值<10 的负偏差不入选。"""
+    """负偏差同样按绝对值判断：绝对值>10 的负偏差入选，绝对值<10 的负偏差不入选。
+    v44.45 起默认 |偏差数量| 降序，-20（绝对值 20）应排最前。"""
     d = AutoPackageDeviationDialog(_df_neg(), None)
     assert d.table_view.rowCount() == 2, "应只有 -15 与 -20 入选"
     devs = _col(d.table_view, _dq)
-    assert abs(float(devs[0])) == 15.0, "入选的负偏差是绝对值 15 的那行"
-    assert abs(float(devs[1])) == 20.0, "入选的负偏差是绝对值 20 的那行"
+    assert abs(float(devs[0])) == 20.0, "默认 |偏差数量| 降序，绝对值 20 排最前"
+    assert abs(float(devs[1])) == 15.0, "绝对值 15 的第二"
     d.deleteLater()
 
 
@@ -243,6 +245,80 @@ def test_double_click_and_drill_wired(qapp, monkeypatch):
     rect = d.table_view.visualRect(idx)
     d.show_context_menu(rect.center())
     assert any("下钻" in t for t in menu_texts), "右键菜单应含「下钻该车间」"
+    d.deleteLater()
+
+
+def test_table_no_header_sort_ext_selection(qapp):
+    """v44.45：点列头假排序已关（数据层预排），且支持 Ctrl/Shift 多选。"""
+    d = AutoPackageDeviationDialog(_df(), None)
+    assert not d.table_view.isSortingEnabled(), "点列头排序必须关闭（数据层预排替代）"
+    assert d.table_view.selectionMode() == QAbstractItemView.ExtendedSelection, \
+        "必须 ExtendedSelection，批量标记才能作用多行"
+    d.deleteLater()
+
+
+def test_default_sort_by_abs_dev_desc(qapp):
+    """v44.45 默认序：|偏差数量| 降序，最超标的排最前（数据层排完再填表）。"""
+    d = AutoPackageDeviationDialog(_df(), None)
+    assert _col(d.table_view, _dq) == ["20.0", "15.0", "-15.0", "10.0001"], \
+        "默认按 |偏差数量| 降序"
+    d.deleteLater()
+
+
+def test_sort_asc_and_date_modes(qapp):
+    """排序下拉：升序 / 订单日期新→旧 都真正生效。"""
+    d = AutoPackageDeviationDialog(_df(), None)
+    d.cmb_sort.setCurrentIndex(1)
+    assert _col(d.table_view, _dq) == ["10.0001", "15.0", "-15.0", "20.0"], "升序应最小在前"
+    d.cmb_sort.setCurrentIndex(2)
+    assert d.table_view.rowCount() == 4, "按日期排序后行数不变"
+    d.deleteLater()
+
+
+def test_batch_multi_select_marks_all_rows(qapp, monkeypatch):
+    """v44.45：选中多行批量标记已读，全部选中行都应生效（不再只读一行）。"""
+    df = _df()
+    df["物料编码"] = [str(i) for i in range(len(df))]
+
+    class _VM:
+        def __init__(self, d):
+            self.df = d
+
+    class _SM:
+        def setDataFrame(self, d):
+            self.last = d
+
+    class _MW:
+        def __init__(self, d):
+            self.view_model = _VM(d.copy())
+            self.source_model = _SM()
+            self._master = d.copy()
+
+        def _get_master_df(self):
+            return self._master
+
+        def _apply_column_visibility_by_name(self):
+            pass
+
+    mw = _MW(df.copy())
+    saved = []
+    monkeypatch.setattr(
+        "gui_pyside6.dialogs.auto_package_deviation_dialog.save_read_status_batch",
+        lambda recs: saved.append(recs))
+    monkeypatch.setattr(
+        "gui_pyside6.dialogs.auto_package_deviation_dialog.toast",
+        lambda *a, **k: None)
+
+    d = AutoPackageDeviationDialog(df, mw)
+    sm = d.table_view.selectionModel()
+    model = d.table_view.model()
+    m = QItemSelectionModel
+    sm.select(model.index(0, 0), m.Rows | m.ClearAndSelect)
+    for r in (1, 2):
+        sm.select(model.index(r, 0), m.Rows | m.Select)
+    assert len(sm.selectedRows()) == 3, "ExtendedSelection 下 Ctrl 加选 3 行应都进选区"
+    d.batch_mark_read()
+    assert saved and len(saved[0]) == 3, "选中的 3 行都应生成已读记录"
     d.deleteLater()
 
 
