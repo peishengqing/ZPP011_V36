@@ -322,6 +322,42 @@ def test_double_click_and_drill_wired(qapp, monkeypatch):
     d.deleteLater()
 
 
+def test_link_recall_stash(qapp, monkeypatch):
+    """v44.47：联动成功关窗前把看板登记到主窗口 _link_return_board。
+
+    自动包看板是模态 exec()+accept()，不像非模态看板走 handoff_to_main→_stash_board
+    登记召回目标；不登记的话主表点「清除」联动横幅时 _recall_stashed_board 读到
+    None，只会还原筛选、看板不回来（用户实测报的 bug）。修复后 on_double_click /
+    右键下钻成功路径都先登记 self 再 accept()。"""
+    df = _df()
+    accepted = []
+
+    class _MW:
+        def __init__(self, d):
+            self._link_return_board = None
+            self.view_model = None
+            self.source_model = None
+
+        def _get_master_df(self):
+            return None
+
+    mw = _MW(df)
+
+    d = AutoPackageDeviationDialog(df, mw)
+    # accept() 在测试里不真关窗，只记录；_link_return_board 的登记发生在 accept 之前
+    d.accept = lambda: accepted.append(True)
+    # 打桩 locate_row 直接成功（mock 的 main_window 没有真实定位方法）
+    monkeypatch.setattr(
+        "gui_pyside6.dialogs.auto_package_deviation_dialog.locate_row",
+        lambda mw, rec, parent=None, link_source="": True)
+
+    idx = d.table_view.model().index(0, 0)
+    d.on_double_click(idx)
+    assert accepted, "定位成功后应 accept() 关窗"
+    assert mw._link_return_board is d, "关窗前必须把看板登记为召回目标，清除联动才弹得回"
+    d.deleteLater()
+
+
 def test_table_no_header_sort_ext_selection(qapp):
     """v44.45：点列头假排序已关（数据层预排），且支持 Ctrl/Shift 多选。"""
     d = AutoPackageDeviationDialog(_df(), None)

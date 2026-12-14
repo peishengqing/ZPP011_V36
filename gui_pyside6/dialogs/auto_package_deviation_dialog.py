@@ -447,13 +447,14 @@ class AutoPackageDeviationDialog(QDialog):
             lambda: self._mark_selected_rows_unread(selected_rows)
         )
 
-        # 联动：下钻该车间到主表（与偏差率预警看板同款，成功后关窗让主表可见）
+        # 联动：下钻该车间到主表（与偏差率预警看板同款，成功后关窗让主表可见，
+        # 清除联动横幅时再弹回本看板）
         menu.addSeparator()
         if 0 <= row < len(self._rows):
             _rec = self._rows[row]
             drill_action = menu.addAction("🔍 下钻该车间（主表筛选）")
             drill_action.triggered.connect(
-                lambda: self.accept() if drill_to_workshop(
+                lambda: self._accept_with_recall() if drill_to_workshop(
                     self.main_window, _rec, "自动包偏差") else None)
 
         menu.exec_(self.table_view.viewport().mapToGlobal(pos))
@@ -470,7 +471,22 @@ class AutoPackageDeviationDialog(QDialog):
         if row < len(self._rows):
             if locate_row(self.main_window, self._rows[row], parent=self,
                           link_source="自动包偏差"):
-                self.accept()
+                self._accept_with_recall()
+
+    def _accept_with_recall(self):
+        """联动成功关窗前，把本看板登记为主窗口的召回目标（v44.47）。
+
+        双击定位 / 右键下钻都走这里：accept() 关窗前把 self 挂到
+        main_window._link_return_board，主表点「清除」联动横幅时
+        _clear_link_drilldown → _recall_stashed_board 会 show() 本看板弹回，
+        筛选 / 排序 / 已读状态都还在（与负损等非模态看板的让位→召回同款机制）。
+
+        不登记的话，自动包看板是模态 exec()+accept()，关窗后 _link_return_board
+        一直是 None，清除联动只会还原筛选、看板不会回来（用户实测报的 bug）。
+        """
+        if self.main_window is not None:
+            self.main_window._link_return_board = self
+        self.accept()
 
     def _rows_as_df(self):
         """当前筛选行 → DataFrame。
