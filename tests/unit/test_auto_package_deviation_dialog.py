@@ -19,7 +19,7 @@ sys.path.insert(0, ROOT)
 
 from gui_pyside6.dialogs.auto_package_deviation_dialog import (  # noqa: E402
     AUTO_PKG_DEVIATION_LIMIT_KG, AutoPackageDeviationDialog,
-    compute_auto_package_deviation_rows)
+    build_export_rows, compute_auto_package_deviation_rows)
 
 # 表头下标：0 订单日期 1 流程订单 2 工厂 3 车间 4 产品物料描述 5 物料编码
 # 6 物料名称 7 单位 8 定额 9 实际 10 偏差数量(kg) 11 偏差率(%)
@@ -244,3 +244,23 @@ def test_double_click_and_drill_wired(qapp, monkeypatch):
     d.show_context_menu(rect.center())
     assert any("下钻" in t for t in menu_texts), "右键菜单应含「下钻该车间」"
     d.deleteLater()
+
+
+def test_export_maps_deviation_qty_to_header(qapp):
+    """回归：导出的「偏差数量(kg)」必须有值，不得因表头/记录键不一致整列 NaN。
+
+    记录键是主表列名「偏差数量」，表头是「偏差数量(kg)」；显示靠 _HEADER_ALIAS
+    映射，导出必须共用同一映射（build_export_rows），否则 pandas 取不到键。
+    """
+    rec = {
+        "订单日期": "2026-12-08", "流程订单": "300558997", "工厂": "食品厂",
+        "车间": "1车间", "单位": "KG", "定额": 116.01, "实际": 126.2,
+        "偏差数量": 10.19, "偏差率(%)": 8.78, "偏差金额(含税)": 100.0,
+        "是否自动包": "是",
+    }
+    out = pd.DataFrame(build_export_rows([rec]))
+    assert "偏差数量(kg)" in out.columns
+    assert out.iloc[0]["偏差数量(kg)"] == 10.19, \
+        "记录的「偏差数量」必须映射到导出列「偏差数量(kg)」，不能是 NaN"
+    assert out.iloc[0]["偏差金额(含税)"] == 100.0
+    assert out.iloc[0]["偏差率(%)"] == 8.78, "偏差率是系统透传原值，导出须原样保留"

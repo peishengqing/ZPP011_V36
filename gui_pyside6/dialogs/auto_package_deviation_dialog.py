@@ -85,6 +85,20 @@ _HEADERS = ["订单日期", "流程订单", "工厂", "车间", "产品物料描
 
 _TABLE_WIDTHS = [90, 100, 90, 70, 240, 120, 200, 60, 90, 90, 130, 110, 160, 200, 110]
 
+
+def build_export_rows(rows):
+    """显示/导出共用的列映射：记录（主表列名）→ 表头名列，保证导出不丢列。
+
+    _HEADERS 里的「偏差数量(kg)」是显示表头，而记录 dict 的键是主表列名
+    「偏差数量」（_HEADER_ALIAS: 表头名 → 记录键）。导出必须按表头名输出列、
+    按记录键取值，否则 pd.DataFrame(rows, columns=_HEADERS) 取不到键，
+    「偏差数量(kg)」整列落成 NaN（用户实测导出文件该列整列空白）。
+    """
+    return [
+        {col: r.get(_HEADER_ALIAS.get(col, col), "") for col in _HEADERS}
+        for r in rows
+    ]
+
 # 视图列顺序长久记忆（与翻箱/偏差率预警等看板同款 board_layouts.json 机制）
 BOARD_KEY = "auto_package_deviation"
 BOARD_TITLE = "自动包偏差看板"
@@ -509,7 +523,9 @@ class AutoPackageDeviationDialog(QDialog):
                                                    "Excel (*.xlsx)")
             if not path:
                 return
-            pd.DataFrame(rows, columns=_HEADERS).to_excel(path, index=False)
+            # 与显示共用 _HEADER_ALIAS 映射：记录键「偏差数量」→ 表头「偏差数量(kg)」，
+            # 否则 pd.DataFrame 按表头名取不到键，该列整列 NaN（用户实测导出文件发生）。
+            pd.DataFrame(build_export_rows(rows), columns=_HEADERS).to_excel(path, index=False)
             QMessageBox.information(self, "已导出", "已导出 %d 行到:\n%s" % (len(rows), path))
         except Exception as e:
             traceback.print_exc()
