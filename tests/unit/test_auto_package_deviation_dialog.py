@@ -24,8 +24,8 @@ from gui_pyside6.dialogs.auto_package_deviation_dialog import (  # noqa: E402
 
 # 表头下标：0 订单日期 1 流程订单 2 工厂 3 车间 4 产品物料描述 5 物料编码
 # 6 物料名称 7 单位 8 定额 9 实际 10 偏差数量(kg) 11 偏差率(%)
-# 12 偏差金额(含税) 13 备注 14 是否自动包
-_J, _dq, _ws, _flag = 6, 10, 3, 14
+# 12 偏差金额(含税) 13 备注 14 已读(v44.46) 15 是否自动包
+_J, _dq, _ws, _flag, _read = 6, 10, 3, 15, 14
 
 
 def _base():
@@ -151,6 +151,80 @@ def test_rows_and_stats_consistent(qapp):
 
 
 # ---------------------------------------------------------------- 联动 + 标记回归
+def test_read_column_default_unread(qapp):
+    """v44.46：默认无 _read 列 → 「已读」列全显示「未读」，且默认状态筛选
+    （未读）不减行数（全部算未读）。"""
+    d = AutoPackageDeviationDialog(_df(), None)
+    assert d.cmb_read.currentText() == "未读", "状态筛选默认未读"
+    assert d.table_view.rowCount() == 4, "无 _read 列时全部算未读，4 行都留"
+    reads = _col(d.table_view, _read)
+    assert set(reads) == {"未读"}, "缺 _read 列应全显示未读"
+    d.deleteLater()
+
+
+def test_read_status_filter(qapp):
+    """v44.46：带 _read 列时，状态筛选 未读/已读/全部 各留对应行，「已读」列随 _read 显示。"""
+    df = _df()
+    df["_read"] = 0
+    df.loc[0, "_read"] = 1   # 偏差 15 那行（index0）标记为已读
+    d = AutoPackageDeviationDialog(df, None)
+    # 默认未读：index0 已读被筛走，剩 3 行（-15 / 10.0001 / 二车间20）
+    assert d.table_view.rowCount() == 3
+    d.cmb_read.setCurrentText("已读")
+    assert d.table_view.rowCount() == 1
+    assert abs(float(d.table_view.item(0, _dq).text())) == 15.0, "已读筛出的正是偏差 15 那行"
+    assert d.table_view.item(0, _read).text() == "已读", "已读列随 _read 显示"
+    d.cmb_read.setCurrentText("全部")
+    assert d.table_view.rowCount() == 4
+    assert set(_col(d.table_view, _read)) == {"已读", "未读"}
+    d.deleteLater()
+
+
+def test_mark_read_syncs_status_filter(qapp, monkeypatch):
+    """v44.46：批量标记已读后，_all_rows 的 _read 同步更新，切「已读」筛选能看到刚标记的行。"""
+    df = _df()
+    df["data_id"] = ["d%d" % i for i in range(len(df))]
+    df["_read"] = 0
+
+    class _VM:
+        def __init__(self, d):
+            self.df = d
+
+    class _SM:
+        def setDataFrame(self, d):
+            self.last = d
+
+    class _MW:
+        def __init__(self, d):
+            self.view_model = _VM(d.copy())
+            self.source_model = _SM()
+            self._master = d.copy()
+
+        def _get_master_df(self):
+            return self._master
+
+        def _apply_column_visibility_by_name(self):
+            pass
+
+    mw = _MW(df.copy())
+    monkeypatch.setattr(
+        "gui_pyside6.dialogs.auto_package_deviation_dialog.save_read_status_batch",
+        lambda recs: None)
+    monkeypatch.setattr(
+        "gui_pyside6.dialogs.auto_package_deviation_dialog.toast",
+        lambda *a, **k: None)
+
+    d = AutoPackageDeviationDialog(df, mw)
+    d.table_view.selectAll()
+    d.batch_mark_read()           # 4 行全标已读，_all_rows._read 同步为 1
+    d.cmb_read.setCurrentText("已读")
+    assert d.table_view.rowCount() == 4, "标记已读后切「已读」应能看到全部 4 行"
+    assert all(v == "已读" for v in _col(d.table_view, _read))
+    d.cmb_read.setCurrentText("未读")
+    assert d.table_view.rowCount() == 0, "全已读后「未读」应筛空"
+    d.deleteLater()
+
+
 def test_batch_mark_read_no_columns_error(qapp, monkeypatch):
     """回归：批量标记已读不得抛 'list' object has no attribute 'columns'。
 

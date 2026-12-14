@@ -65,8 +65,9 @@ def _records_of(rows):
     return list(rows)
 
 
-# 表头名与主表列名对齐：主表列是「偏差数量」，表头显示为「偏差数量(kg)」。
-_HEADER_ALIAS = {"偏差数量(kg)": "偏差数量"}
+# 表头名与主表列名对齐：主表列是「偏差数量」，表头显示为「偏差数量(kg)」；
+# 「已读」列键是内部列 _read（0/1），显示与导出统一转成 已读/未读 中文（v44.46）。
+_HEADER_ALIAS = {"偏差数量(kg)": "偏差数量", "已读": "_read"}
 
 # 自动包识别：物料名称含「自动包」（散货食物类物料）。
 _AUTO_PKG_KEYWORD = "自动包"
@@ -79,25 +80,47 @@ _COL_CANDIDATES = [
 ]
 
 # 表头：物料自身偏差视角，自动包标识列放表尾（与翻箱看板同款：新列只追加在表尾）
+# v44.46：「已读」列插在「是否自动包」之前，显示 已读/未读 状态（数据键是内部列 _read 的 0/1）。
 _HEADERS = ["订单日期", "流程订单", "工厂", "车间", "产品物料描述", "物料编码",
             "物料名称", "单位", "定额", "实际", "偏差数量(kg)", "偏差率(%)",
-            "偏差金额(含税)", "备注", "是否自动包"]
+            "偏差金额(含税)", "备注", "已读", "是否自动包"]
 
-_TABLE_WIDTHS = [90, 100, 90, 70, 240, 120, 200, 60, 90, 90, 130, 110, 160, 200, 110]
+_TABLE_WIDTHS = [90, 100, 90, 70, 240, 120, 200, 60, 90, 90, 130, 110, 160, 200, 50, 110]
+
+
+def _is_read(r):
+    """记录 dict → 是否已读（_read 的 0/1；NaN/缺失/非数值都算未读）。"""
+    try:
+        return int(r.get("_read")) == 1
+    except (TypeError, ValueError):
+        return False
+
+
+def _read_display(r):
+    """记录 dict → 「已读」列显示值 已读/未读（与筛选 _is_read 同一判断）。"""
+    return "已读" if _is_read(r) else "未读"
+
+
+def _header_row(r):
+    """记录（主表列名）→ 按表头名取值的一行（显示/导出同源，保证导出不丢列）。
+
+    - 「偏差数量(kg)」是显示表头，记录键是主表列名「偏差数量」（_HEADER_ALIAS:
+      表头名 → 记录键）；导出若按表头名直接取值会取不到键、整列 NaN
+      （用户实测导出文件该列整列空白），必须走映射。
+    - 「已读」列（v44.46）由内部列 _read 的 0/1 转中文 已读/未读（_is_read 判定，
+      缺失/非数值按未读）；显示与导出共用同一判断，口径不漂移。
+    """
+    out = {}
+    for col in _HEADERS:
+        if col == "已读":
+            out[col] = "已读" if _is_read(r) else "未读"
+        else:
+            out[col] = r.get(_HEADER_ALIAS.get(col, col), "")
+    return out
 
 
 def build_export_rows(rows):
-    """显示/导出共用的列映射：记录（主表列名）→ 表头名列，保证导出不丢列。
-
-    _HEADERS 里的「偏差数量(kg)」是显示表头，而记录 dict 的键是主表列名
-    「偏差数量」（_HEADER_ALIAS: 表头名 → 记录键）。导出必须按表头名输出列、
-    按记录键取值，否则 pd.DataFrame(rows, columns=_HEADERS) 取不到键，
-    「偏差数量(kg)」整列落成 NaN（用户实测导出文件该列整列空白）。
-    """
-    return [
-        {col: r.get(_HEADER_ALIAS.get(col, col), "") for col in _HEADERS}
-        for r in rows
-    ]
+    return [_header_row(r) for r in rows]
 
 # 视图列顺序长久记忆（与翻箱/偏差率预警等看板同款 board_layouts.json 机制）
 BOARD_KEY = "auto_package_deviation"
@@ -138,6 +161,7 @@ class AutoPackageDeviationDialog(QDialog):
         self.original_df = df.copy() if df is not None else None
         self._workshop_filter = "全部"
         self._workshop_col = None
+        self._read_filter = "未读"   # v44.46：全部/已读/未读，默认未读——看板就是看还没看的
         self._sort_mode = 0    # 0=|偏差数量|降序 1=升序 2=订单日期新→旧（v44.45 数据层排序）
         self._rows = []        # 筛选+排序后的行（含「是否自动包」列）
         self._all_rows = []    # 全量筛选行（用于车间下拉）
@@ -172,6 +196,15 @@ class AutoPackageDeviationDialog(QDialog):
         self.cmb_workshop.setMinimumWidth(120)
         self.cmb_workshop.currentTextChanged.connect(self._on_workshop_changed)
         top.addWidget(self.cmb_workshop)
+
+        # 已读/未读筛选（v44.46）：默认「未读」——看板就是看还没看的；
+        # 标记完已读后记录被筛走，再切「已读/全部」可回看。缺 _read 列时按未读处理。
+        top.addWidget(QLabel("状态:"))
+        self.cmb_read = QComboBox()
+        self.cmb_read.setMinimumWidth(80)
+        self.cmb_read.addItems(["未读", "已读", "全部"])
+        self.cmb_read.currentTextChanged.connect(self._on_read_changed)
+        top.addWidget(self.cmb_read)
 
         # 排序（数据层预排，v44.45）：点列头排序已关（Qt 物理行重排与数据源脱钩，
         # 标记/双击/下钻全作用到错行——用户实测"点了排序之后就乱套"）；排序改在
@@ -300,6 +333,19 @@ class AutoPackageDeviationDialog(QDialog):
         self._sort_mode = self.cmb_sort.currentIndex()
         self._apply_filter()
 
+    def _on_read_changed(self, *_):
+        self._read_filter = self.cmb_read.currentText()
+        self._apply_filter()
+
+    @staticmethod
+    def _read_mask(records, read_filter):
+        """按已读状态筛行（v44.46）：_is_read 与「已读」列同一判断，口径不漂移。"""
+        if read_filter == "全部":
+            return records
+        if read_filter == "已读":
+            return [r for r in records if _is_read(r)]
+        return [r for r in records if not _is_read(r)]   # 默认 未读
+
     @staticmethod
     def _dev_abs(r):
         """|偏差数量|，非数值 → -1（永远沉底，不影响正常行排序）。"""
@@ -324,7 +370,7 @@ class AutoPackageDeviationDialog(QDialog):
         return sorted(records, key=self._dev_abs, reverse=True)  # 默认 0
 
     def _apply_filter(self):
-        records = _records_of(self._all_rows)
+        records = self._read_mask(_records_of(self._all_rows), self._read_filter)
         if self._workshop_filter == "全部":
             rows = list(records)
         else:
@@ -345,7 +391,8 @@ class AutoPackageDeviationDialog(QDialog):
         if not self._rows and total:
             set_empty_hint(self.table_view,
                            "没有符合条件的记录（自动包且偏差数量绝对值 > %gkg）\n"
-                           "请把上方的「车间」切回「全部」。"
+                           "请把上方的「车间」/「状态」切回「全部」。\n"
+                           "（状态默认「未读」，标记已读的行会从这里筛走，切「已读/全部」可回看。）"
                            % AUTO_PKG_DEVIATION_LIMIT_KG)
         # v44.26 同款：行重建不挪列序，每次刷新后补一次恢复做保险
         self._restore_saved_column_order()
@@ -358,13 +405,16 @@ class AutoPackageDeviationDialog(QDialog):
     def _fill_table(self, rows):
         records = _records_of(rows)
         if not records:
+            # v44.46：筛空了要把行清掉（不重置的话上一版的行还残留在表里，
+            # 切「未读/已读」状态筛选时会看到旧数据）
+            self.table_view.setRowCount(0)
             return
         table = self.table_view
         # 本环境 PySide6 下 setItem 不会自动增加行，须先 setRowCount（与翻箱看板同款）
         table.setRowCount(len(records))
         for i, r in enumerate(records):
-            values = [r.get(_HEADER_ALIAS.get(col, col), "") for col in _HEADERS]
-            values[-1] = r.get("是否自动包", "")
+            hr = _header_row(r)          # 表头名 → 值（已读/未读 已转好）
+            values = [hr[col] for col in _HEADERS]
             for j, v in enumerate(values):
                 item = QTableWidgetItem(str(v))
                 if isinstance(v, float) and (v is not None and (v < 0 or v > 1e6)):
@@ -464,6 +514,7 @@ class AutoPackageDeviationDialog(QDialog):
             orig_mask = self.original_df['data_id'].isin(changed_ids)
             if orig_mask.any():
                 self.original_df.loc[orig_mask, '_read'] = 1
+        self._sync_read_to_all_rows(changed_ids, 1)
         self._apply_filter()
         toast(f"✅ 已标记 {count} 条为已读", parent=self)
 
@@ -499,8 +550,23 @@ class AutoPackageDeviationDialog(QDialog):
             orig_mask = self.original_df['data_id'].isin(changed_ids)
             if orig_mask.any():
                 self.original_df.loc[orig_mask, '_read'] = 0
+        self._sync_read_to_all_rows(changed_ids, 0)
         self._apply_filter()
         toast(f"⭕ 已标记 {count} 条为未读", parent=self)
+
+    def _sync_read_to_all_rows(self, changed_ids, read_value):
+        """把刚改的已读状态同步进 self._all_rows（v44.46「已读」列与状态筛选的数据源）。
+
+        _all_rows 是 _load 时从入参 df 筛行出来的独立副本，主表改 _read 不会自动
+        跟过来；不同步的话「已读」列与「状态」筛选在标记后仍是旧值。缺 data_id 列
+        （纯离线演示等场景）时跳过，列显示自然退回未读，不崩。
+        """
+        all_df = self._all_rows
+        if all_df is None or all_df.empty or 'data_id' not in all_df.columns:
+            return
+        mask = all_df['data_id'].isin(changed_ids)
+        if mask.any():
+            all_df.loc[mask, '_read'] = read_value
 
     def _sync_main_df(self, data_id, read_value):
         """同步主表内存中的已读状态（仅改内存，不做落盘和 UI 重建）"""
