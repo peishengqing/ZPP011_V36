@@ -159,7 +159,6 @@ def large_dataframe():
 @pytest.fixture
 def temp_db():
     """临时数据库 fixture"""
-    import sqlite3
     db_path = tempfile.mktemp(suffix='.db')
     yield db_path
     if os.path.exists(db_path):

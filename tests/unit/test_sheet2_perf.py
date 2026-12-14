@@ -112,7 +112,8 @@ def test_excel_rownum_cache(tmp_path):
     build_sample_df().to_excel(path, index=False)
 
     az._EXCEL_ROWNUM_CACHE.clear()
-    p1 = az.do_analysis_v2(path, output_dir=None, alt_pairs=[], return_dataframe=True)
+    # 首次分析：真实扫 openpyxl 并把行号序列写入缓存（副作用调用）
+    az.do_analysis_v2(path, output_dir=None, alt_pairs=[], return_dataframe=True)
     assert len(az._EXCEL_ROWNUM_CACHE) == 1, "首次分析后应写入行号缓存"
     key = next(iter(az._EXCEL_ROWNUM_CACHE))
     first_rows = list(az._EXCEL_ROWNUM_CACHE[key])

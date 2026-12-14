@@ -429,7 +429,6 @@ class ExportController(QObject):
         parent = getattr(self, 'parent', None)
         if parent:
             parent._heavy_busy = False
-        progress_dlg = None  # 此处不需要关闭，因为之前已close
         # 回存缓存
         if cache_path and not os.path.exists(cache_path):
             try:

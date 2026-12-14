@@ -2,7 +2,6 @@
 """测试 core/fingerprint.py 指纹计算"""
 import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-import pytest
 
 
 class TestCalcFingerprint:

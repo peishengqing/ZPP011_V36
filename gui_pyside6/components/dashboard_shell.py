@@ -13,7 +13,7 @@ dynamic property 挂钩。
 """
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QVBoxLayout as VBoxLayout, QHBoxLayout, QGridLayout, QLabel,
-    QPushButton, QFrame, QScrollArea, QToolButton, QGroupBox, QTableView,
+    QPushButton, QFrame, QScrollArea, QGroupBox, QTableView,
     QAbstractItemView
 )
 from PySide6.QtCore import Qt, Signal

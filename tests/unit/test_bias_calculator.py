@@ -2,7 +2,6 @@
 """偏差计算模块测试"""
 import pytest
 import pandas as pd
-import numpy as np
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 

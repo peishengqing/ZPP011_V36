@@ -310,7 +310,7 @@ class DataController:
                 self.mw.source_model.modelReset.connect(self.mw._update_mark_stats)
             try:
                 self.mw.source_model.setDataFrame(processed_df)
-            except Exception as _e:
+            except Exception:
                 import traceback as _tb
                 _tb.print_exc()
                 raise

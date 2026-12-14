@@ -4,7 +4,6 @@
 """
 
 import pandas as pd
-import numpy as np
 
 
 def find_real_qty_col(df: pd.DataFrame) -> str:

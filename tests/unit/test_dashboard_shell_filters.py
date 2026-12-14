@@ -7,7 +7,7 @@
 import os
 
 import pytest
-from PySide6.QtWidgets import QComboBox, QGroupBox, QLabel, QPushButton, QScrollArea
+from PySide6.QtWidgets import QComboBox, QLabel, QPushButton, QScrollArea
 
 from gui_pyside6.components.dashboard_shell import DashboardShell, pack_row
 

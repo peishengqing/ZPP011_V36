@@ -16,7 +16,6 @@ from PySide6.QtGui import QColor
 from PySide6.QtCore import Qt
 
 from domain.alt_material.alt_manager import load_alt_pairs, save_alt_pairs, DEFAULT_ALT_PAIRS
-from gui_pyside6.dialogs.import_wizard_dialog import ImportWizard
 from gui_pyside6.utils.icons import make_button
 from gui_pyside6.utils.table_autofit import install_adaptive, get_adaptive
 
@@ -125,7 +124,7 @@ class AltController(QObject):
             with open(file_path, 'w', encoding='utf-8') as f:
                 json.dump(self.alt_pairs, f, indent=2, ensure_ascii=False)
             return True
-        except Exception as e:
+        except Exception:
             traceback.print_exc()
             return False
 

@@ -14,6 +14,142 @@ AUTHOR = "裴盛清"
 # 版本列表：最新版本在索引 0
 VERSION_HISTORY = [
         {
+            "version": "v44.51",
+            "date": "2026-12-14",
+            "features": (
+                "工程治理（两项）+ 修复版本史。\n"
+                "【①静默吞错治理】gui_pyside6/main_window.py 共 34 处 except 静默 pass 改走\n"
+                "模块级 _log_swallow：P1（数据处理/界面刷新/配置导入/待人工归因，可吞但必须留痕）\n"
+                "记 warning，P2（状态推断/日志输出/清理收尾，无害路径）记 debug，一律 exc_info 带栈。\n"
+                "纪律：只改 except 块体（pass -> _log_swallow(...)），不动块外逻辑与原有行内注释；\n"
+                "清单 30 处之外新增的 4 处（_record_cache_elapsed/_on_factory_changed/\n"
+                "_startup_factory×2）一并按同规则治理；helper 自身的 guard 仍保留静默 pass\n"
+                "（日志绝不能成为新的失败源）。改后 AST 验证：除该 guard 外无残留静默吞错。\n"
+                "【②pyflakes 还债】全量消息从 168 条降到 13 条：清掉约 60 个文件的未使用 import、\n"
+                "3 个无占位符 f-string、lint 工具自身的缺失 import；剩余 13 条全是\n"
+                "「local variable assigned but never used」判断项（analyzer 10 个 style 局部变量\n"
+                "被同模块另一函数按名引用、audit_status_delegate 的 badge、sap_pull 的 label、\n"
+                "测试里的 result），删除会引入运行时 NameError，按纪律保留不删。\n"
+                "【③修复版本史】v44.42 条目字符串里的裸换行（d75c486 提交时带进去的）会导致\n"
+                "import utils.version_history 即 SyntaxError、程序启动崩溃，本次恢复 \\n 转义并\n"
+                "把该条目移回列表头（「最新版本在索引 0」的约定）；另 v44.43~v44.50 六个提交\n"
+                "漏登记版本史，本次一并补齐。\n"
+                "【教训】本版本的两项工程改动曾被中间会话的 checkout 连带吞掉（未提交改动\n"
+                "与对方的选择性 add 冲突），已按原始治理清单重做；后续工程改动应及时提交落盘。\n"
+                "【验证】py_compile + pyflakes 全绿（main_window/analyzer 单文件 0 消息）；\n"
+                "相关测试 + 全量门禁（克隆叠放）EXIT=0。\n"
+            ),
+        },
+        {
+            "version": "v44.50",
+            "date": "2026-12-14",
+            "features": (
+                "新增：自动包偏差看板加「净偏差数量(kg)」「净偏差率(%)」两列（净口径列贴毛口径列的\n"
+                "列位惯例），数据取主表 analyzer 净偏差抵消结果（未配对时=偏差数量本身），看板只展示\n"
+                "不重算，缺列显示空白；_HEADER_ALIAS 补「净偏差数量(kg)」映射（v44.44 同款坑：表头带\n"
+                "单位、主表列名不带，不映射取不到键整列空）；列顺序记忆自带容错，老顺序的新列殿后。\n"
+                "【回归】自动包看板测试列下标 +2，新增 3 例（两列展示/缺列空白/导出映射）。\n"
+            ),
+        },
+        {
+            "version": "v44.49",
+            "date": "2026-12-14",
+            "features": (
+                "修复：未读概览「偏差超10kg」条目计数改只数 _read==0 的未读口径——原先数全部\n"
+                "偏差>10kg 行，标完已读数字纹丝不动（用户实测）；缺 _read 列（旧数据路径）退回\n"
+                "总数；合计仍按全部入选行（不随已读变动）。条目标注改「未读·偏差超10kg」。\n"
+                "【回归】新增 tests/unit/test_auto_package_unread_stats.py 6 例（未读数/全已读归零/\n"
+                "缺列退回/合计不随已读/空表/标注文案）。\n"
+            ),
+        },
+        {
+            "version": "v44.48",
+            "date": "2026-12-14",
+            "features": (
+                "重构：联动登记抽共用函数并推广——gui_pyside6/utils/locate.py 加\n"
+                "link_stash_accept(dialog, main_window)（登记 _link_return_board 再 accept()，\n"
+                "从 v44.47 自动包专用的 _accept_with_recall 抽出）；替代料×2、偏差率预警×2、\n"
+                "隔离区、未投料共 6 个模态看板入口接入；双击入口语义改「定位成功才登记+关窗」\n"
+                "（定位失败留在看板看 toast）。test_drill_workshop 结构护栏断言扩到 5 个模态看板\n"
+                "全入口。\n"
+            ),
+        },
+        {
+            "version": "v44.47",
+            "date": "2026-12-14",
+            "features": (
+                "修复：联动清除后弹回看板——从自动包看板双击定位/右键下钻到主表后，点横幅「清除」\n"
+                "只还原了主表筛选、看板不会回来。根因：召回靠主窗口 mw._link_return_board（非模态\n"
+                "看板让位时经 handoff_to_main→_stash_board 登记），而自动包看板是模态 exec()+accept()，\n"
+                "关窗前从没登记。修复：新增 _accept_with_recall()——locate_row/drill_to_workshop 成功后\n"
+                "先登记 self 到 _link_return_board 再 accept()；清除联动时\n"
+                "_clear_link_drilldown→_recall_stashed_board show() 弹回，看板内筛选/排序/已读状态\n"
+                "原样保留（关窗只是隐藏不销毁）；main_window 为 None（测试）时跳过登记不崩。\n"
+                "【回归】新增 test_link_recall_stash。\n"
+            ),
+        },
+        {
+            "version": "v44.46",
+            "date": "2026-12-14",
+            "features": (
+                "新增：自动包偏差看板加「已读」列 + 状态筛选。用户反馈「没有已读未读，我不知道状态」：\n"
+                "表格新增「已读」列（插在「是否自动包」前，导出同源，显示由内部列 _read 的 0/1 转中文，\n"
+                "缺失按未读）；顶部加「状态」下拉（未读/已读/全部），默认未读——看板就是看还没看的，\n"
+                "标记已读后该行被筛走、切「已读/全部」可回看；标记后 _sync_read_to_all_rows 把 _read\n"
+                "同步进 _all_rows（加载时的独立副本，主表改 _read 不会自动跟过来）；修 _fill_table\n"
+                "筛空不重置 rowCount 的残留。\n"
+                "【回归】新增 3 例（默认未读显示/状态筛选/标记后同步），列下标常量随表头更新。\n"
+            ),
+        },
+        {
+            "version": "v44.45",
+            "date": "2026-12-14",
+            "features": (
+                "修复：看板表格物理行与数据源脱钩（用户实测两条，同源）。①点列头排序乱套：\n"
+                "setSortingEnabled(True) 只挪物理行、self._rows 不动，后续标记已读(iloc[r])/双击定位/\n"
+                "右键下钻全作用错行——关掉假排序改数据层预排：新增「排序」下拉（默认 |偏差数量| 降序，\n"
+                "另有升序/订单日期新→旧），排完再填表，行号映射永远正确（与主表 v44.13 同款思路）。\n"
+                "②选中多行只能已读一行：缺 ExtendedSelection（Ctrl/Shift 多选无效）+ 右键\n"
+                "idx.row()==row 把选区过滤成点击那行——补 ExtendedSelection，右键改为点在选区里标记\n"
+                "全部选中行、点在选区外只标记该行。\n"
+                "【回归】新增 4 例（关假排序/默认降序/三种排序序/多选批量已读 3 行全生效）。\n"
+            ),
+        },
+        {
+            "version": "v44.44",
+            "date": "2026-12-14",
+            "features": (
+                "修复：导出偏差数量整列空白。根因：记录键是主表列名「偏差数量」，导出按表头名\n"
+                "「偏差数量(kg)」取值，_HEADERS 别名映射只在显示时用、导出漏掉 → pandas 取不到键\n"
+                "整列 NaN。新增 build_export_rows() 统一映射（表头名->记录键），显示/导出同源；\n"
+                "_on_export 改用该函数。【回归】导出「偏差数量(kg)」必须为 10.19 而非 NaN。\n"
+            ),
+        },
+        {
+            "version": "v44.43",
+            "date": "2026-12-14",
+            "features": (
+                "新增：自动包偏差看板接入主表联动。双击看板行 -> locate_row 定位主表 + 联动钻取\n"
+                "（link_source=自动包偏差），成功后关窗；右键菜单新增「下钻该车间」（复用\n"
+                "drill_to_workshop，与偏差率预警看板同款）。修复批量/右键标记已读抛\n"
+                "'list' object has no attribute 'columns'：self._rows（list[dict]）经 _rows_as_df()\n"
+                "转 DataFrame 后再传 build_data_id/snapshot_*；controller 保列补齐\n"
+                "data_id/原表行号/_read/fingerprint/净偏差数量（联动定位+快照所需）。\n"
+                "【回归】新增 2 用例（双击联动/标记已读不崩）。\n"
+            ),
+        },
+        {
+            "version": "v44.42",
+            "date": "2026-12-13",
+            "features": (
+                "新增：自动包偏差看板——自动包类物料（物料名称含「自动包」）的偏差数量绝对值 > 10kg 的视图。\n"
+                "【口径】自动包 = 物料名称含「自动包」的散货食物类物料；偏差数量由主表 bias_calculator 统一算出；只看绝对值 > 10kg（正负偏差都算），与翻箱守恒看板（投入产出净含量KG守恒差额）无关。\n"
+                "【改动】新增 gui_pyside6/dialogs/auto_package_deviation_dialog.py（看板：口径说明 + 车间筛选 + 行级表格 + 导出 + 列顺序持久化；纯函数 compute_auto_package_deviation_rows 供看板与左栏计数共用（单一口径来源，避免数与板对不上）。主表列与表头名对齐（主表「偏差数量」显示为表头「偏差数量(kg)」）。\n"
+                "【工程注意】本环境实测：pandas 3.0.2 的 DataFrame 迭代会 yield 列名而非行、PySide6 下 QTableWidget.setItem 不会自动增加行、pandas 3.0 的 astype 要求显式 errors 参数——看板按同款做法显式转记录、先 setRowCount、astype(errors='ignore')。\n"
+                "【回归】tests/unit/test_auto_package_deviation_dialog.py 7 例（正/负偏差绝对值口径、边界 10、车间筛选、空数据/缺列、看板行数与纯函数口径一致）。\n"
+            ),
+        },
+        {
             "version": "v44.41",
             "date": "2026-12-13",
             "features": (
@@ -43,22 +179,6 @@ VERSION_HISTORY = [
                 "【验证】仓库工作树与沙箱克隆各跑新测试 3 例全绿；克隆上改动前/改动后对照（同一诱饵目录）：\n"
                 "改动前 2 例失败且诱饵目录被写入（真实审核库、ZPP011 配置目录），改动后 3 例全绿、\n"
                 "诱饵目录无新增。\n"
-            ),
-        },
-        {
-            "version": "v44.42",
-            "date": "2026-12-13",
-            "features": (
-                "新增：自动包偏差看板——自动包类物料（物料名称含「自动包」）的偏差数量绝对值 > 10kg 的视图。
-"
-                "【口径】自动包 = 物料名称含「自动包」的散货食物类物料；偏差数量由主表 bias_calculator 统一算出；只看绝对值 > 10kg（正负偏差都算），与翻箱守恒看板（投入产出净含量KG守恒差额）无关。
-"
-                "【改动】新增 gui_pyside6/dialogs/auto_package_deviation_dialog.py（看板：口径说明 + 车间筛选 + 行级表格 + 导出 + 列顺序持久化；纯函数 compute_auto_package_deviation_rows 供看板与左栏计数共用（单一口径来源，避免数与板对不上）。主表列与表头名对齐（主表「偏差数量」显示为表头「偏差数量(kg)」）。
-"
-                "【工程注意】本环境实测：pandas 3.0.2 的 DataFrame 迭代会 yield 列名而非行、PySide6 下 QTableWidget.setItem 不会自动增加行、pandas 3.0 的 astype 要求显式 errors 参数——看板按同款做法显式转记录、先 setRowCount、astype(errors='ignore')。
-"
-                "【回归】tests/unit/test_auto_package_deviation_dialog.py 7 例（正/负偏差绝对值口径、边界 10、车间筛选、空数据/缺列、看板行数与纯函数口径一致）。
-"
             ),
         },
         {

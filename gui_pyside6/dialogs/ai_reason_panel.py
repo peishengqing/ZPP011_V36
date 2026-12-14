@@ -5,8 +5,8 @@ AI 归因摘要面板（v1）
 """
 
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QScrollArea, QGroupBox, QPushButton
+    QDialog, QVBoxLayout, QLabel, QListWidget,
+    QListWidgetItem, QGroupBox, QPushButton
 )
 from PySide6.QtCore import Signal, Qt
 

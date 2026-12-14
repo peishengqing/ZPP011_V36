@@ -6,7 +6,7 @@ when toggled.
 """
 
 from PySide6.QtWidgets import QWidget, QHBoxLayout, QLabel, QPushButton
-from PySide6.QtCore import Signal, Qt, QSize
+from PySide6.QtCore import Signal, Qt
 
 
 class FilterTitleBar(QWidget):

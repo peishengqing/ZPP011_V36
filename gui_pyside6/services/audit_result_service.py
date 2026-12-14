@@ -5,7 +5,6 @@
 """
 
 import pandas as pd
-import numpy as np
 from PySide6.QtCore import QObject, Signal
 
 from core.read_status import load_audit_results

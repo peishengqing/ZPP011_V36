@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """主表格区组件 — 暗色主题"""
 from PySide6.QtWidgets import (
-    QGroupBox, QVBoxLayout, QHBoxLayout, QLabel,
+    QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QProgressBar, QTableView, QHeaderView, QFrame,
     QWidget, QSizePolicy, QToolButton,
 )

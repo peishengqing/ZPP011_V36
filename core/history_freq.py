@@ -61,7 +61,6 @@ def update_history(material_code: str, factory: str, workshop: str, remark: str)
 
 def batch_update(df):
     """从 DataFrame 批量更新历史备注频率"""
-    import pandas as pd
     needed = ['物料编码', '工厂', '车间', '备注原因']
     if not all(c in df.columns for c in needed):
         logger.debug(f"缺少必要列，跳过历史频率更新。已有列: {list(df.columns)}")
@@ -152,7 +151,6 @@ def format_history_hint(material_code: str, factory: str, workshop: str) -> str:
 
     parts = []
     for i, (remark, cnt) in enumerate(items, 1):
-        label = f"{'①②③④⑤'[i-1]}{remark}({cnt}次)"
         part = f"{'①②③④⑤'[i-1]} {remark}({cnt}次)"
         parts.append(part)
     return "📊 历史高频原因参考：" + " ".join(parts)

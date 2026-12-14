@@ -5,10 +5,9 @@
 """
 
 import pandas as pd
-import numpy as np
 from PySide6.QtCore import QObject, Signal
 
-from .utils import find_real_qty_col, find_remark_col, norm_note, safe_qty
+from .utils import find_real_qty_col, find_remark_col, norm_note
 
 # 配置：需要转换为数值类型的列（用于 convert_numeric_cols）
 NUMERIC_COLUMN_DEFS = ['定额', '实际', '偏差数量', '偏差金额', '偏差金额(含税)',

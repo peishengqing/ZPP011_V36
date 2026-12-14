@@ -2,7 +2,6 @@
 """测试 core/read_status.py 已读状态持久化"""
 import sys, os, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-import pytest
 
 
 class TestReadStatusBasic:

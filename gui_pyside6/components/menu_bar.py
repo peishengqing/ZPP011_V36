@@ -2,7 +2,7 @@
 """菜单栏组件 — 暗色主题 v43.0
 裴哥 2026-06-23
 """
-from PySide6.QtWidgets import QMenuBar, QMenu
+from PySide6.QtWidgets import QMenu
 from PySide6.QtGui import QAction
 from gui_pyside6.utils.icons import get_icon
 

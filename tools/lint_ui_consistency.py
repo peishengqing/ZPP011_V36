@@ -12,7 +12,7 @@ import re
 import sys
 import argparse
 from pathlib import Path
-from typing import List, Dict, Tuple
+from typing import List, Dict
 
 # 颜色正则：#RGB、#RRGGBB、#RRGGBBAA
 HEX_COLOR_PATTERN = re.compile(r'#[0-9a-fA-F]{3,8}\b')
@@ -96,14 +96,15 @@ def run_dialog_smoke_test() -> List[str]:
     os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 
     try:
-        from PySide6.QtWidgets import QApplication
-        from PySide6.QtCore import QCoreApplication
+        from PySide6.QtWidgets import QApplication, QDialog
+        from PySide6.QtCore import QCoreApplication, Qt
 
         # 初始化 QApplication（需要在导入其他模块之前）
-        app = QApplication(sys.argv)
+        QApplication(sys.argv)
         QCoreApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
 
         import importlib
+        import inspect
         failures = []
 
         for dialog_path in DIALOG_FILES:
@@ -125,7 +126,7 @@ def run_dialog_smoke_test() -> List[str]:
                     continue  # 没有找到对话框类，跳过
 
                 # 尝试构造一个最小实例（带 parent）
-                from PySide6.QtWidgets import QDialog
+                # QDialog 已在上方顶层导入（避免这里先于使用被判未定义名）
                 # 创建一个 dummy parent（不需要实际窗口）
                 dummy_parent = QDialog()
                 instance = dialog_cls(dummy_parent)

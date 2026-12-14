@@ -16,7 +16,6 @@ import pandas as pd
 import tempfile
 
 from tests.fixtures.sample_data import (
-    build_sample_df,
     get_expected_summary,
     create_sample_excel,
 )

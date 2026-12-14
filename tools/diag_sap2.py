@@ -1,5 +1,4 @@
 """深度诊断 SAP GUI 连接与会话状态。"""
-import sys
 import time
 import win32com.client
 

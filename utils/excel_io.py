@@ -12,7 +12,6 @@
 import pandas as pd
 
 try:
-    import python_calamine  # noqa: F401
     HAS_CALAMINE = True
 except ImportError:
     HAS_CALAMINE = False

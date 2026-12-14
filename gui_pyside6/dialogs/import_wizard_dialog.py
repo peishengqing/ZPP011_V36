@@ -3,7 +3,6 @@
 模板导入向导 (PySide6 版本)
 支持从 Excel 批量导入替代料配对和备注校验规则
 """
-import os
 import pandas as pd
 from PySide6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QWizard, QWizardPage,

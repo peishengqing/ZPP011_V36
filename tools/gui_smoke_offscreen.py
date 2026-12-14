@@ -47,7 +47,7 @@ def _cleanup_smoke_home():
 
 import pandas as pd
 from PySide6.QtWidgets import (
-    QApplication, QStyleFactory, QLabel, QPushButton, QWidget,
+    QApplication, QStyleFactory, QLabel, QPushButton,
 )
 from PySide6.QtGui import QFont
 from PySide6.QtCore import Qt, QTimer

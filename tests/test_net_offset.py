@@ -2,7 +2,6 @@
 """测试 analysis/net_offset.py 净偏差抵消逻辑"""
 import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-import pytest
 import pandas as pd
 
 

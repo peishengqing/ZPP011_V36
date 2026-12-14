@@ -883,7 +883,6 @@ class TestC_BugProbes:
         # v43.316 起 _on_factory_changed 真身从 MainWindow 迁入 DataController
         # （MainWindow 只剩薄委托），故静态 AST 检查改查 DataController 源码。
         _, dc_src = _parse_data_controller()
-        import re as _re
         dc_tree = ast.parse(dc_src)
         dc_cls = _data_controller_class(dc_tree)
         foc = next(

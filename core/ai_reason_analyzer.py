@@ -6,7 +6,7 @@ AI 归因摘要与相似案例功能（v1）
 
 import sqlite3
 from datetime import datetime
-from typing import List, Dict, Optional
+from typing import List, Dict
 
 from core.history_freq import _get_db_path, _init_table
 

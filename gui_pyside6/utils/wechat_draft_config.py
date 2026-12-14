@@ -4,8 +4,7 @@ ZPP011 微信草稿格式配置
 """
 import os
 import json
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QFileDialog, QGroupBox, QCheckBox, QLabel, QMessageBox
-from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QMessageBox
 
 CONFIG_FILE = os.path.join(os.path.expanduser("~"), "Documents", "ZPP011分析报告", "wechat_draft_config.json")
 

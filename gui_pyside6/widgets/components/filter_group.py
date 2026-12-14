@@ -4,8 +4,7 @@ FilterGroup - Reusable filter group with title and content area.
 Provides a styled group box with a title and content area.
 """
 
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QGroupBox, QLabel
-from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel
 
 
 class FilterGroup(QWidget):

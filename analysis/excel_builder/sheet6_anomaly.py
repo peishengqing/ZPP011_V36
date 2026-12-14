@@ -7,7 +7,6 @@ import pandas as pd
 from analysis.excel_builder.write_sheet_util import ensure_numeric_cols, NUMERIC_COLS
 
 
-import numpy as np
 
 
 def _net_qty_series(sub_df, net_offset_map):

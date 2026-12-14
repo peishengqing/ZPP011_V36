@@ -5,7 +5,7 @@ Provides a highly reusable row with optional label and signal for value changes.
 """
 
 from PySide6.QtWidgets import QWidget, QHBoxLayout, QLabel, QLineEdit, QComboBox, QSpinBox, QDateEdit
-from PySide6.QtCore import Signal, Qt
+from PySide6.QtCore import Signal
 
 
 class FilterInputGroup(QWidget):

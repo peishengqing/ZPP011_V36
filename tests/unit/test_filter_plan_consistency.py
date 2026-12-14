@@ -6,13 +6,11 @@
 """
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-import math
 import random
 
 import pytest
 pytest.importorskip("PySide6")
 import pandas as pd
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from gui_pyside6.models.data_frame_model import DataFrameModel, AuditProxyModel

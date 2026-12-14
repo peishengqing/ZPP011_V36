@@ -3,13 +3,12 @@
 审核状态委托器 - 在主表格中显示审核徽章
 """
 
-from PySide6.QtWidgets import QStyleOptionViewItem, QItemDelegate
+from PySide6.QtWidgets import QItemDelegate
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QPainter, QFont, QColor
+from PySide6.QtGui import QColor
 
 from gui_pyside6.widgets.audit_status_badge import AuditStatusBadge
 from gui_pyside6.services.audit_service import audit_service
-
 
 class AuditStatusDelegate(QItemDelegate):
     """处理审核状态列的渲染和交互"""

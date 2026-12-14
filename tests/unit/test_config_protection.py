@@ -6,9 +6,7 @@ save_alt_pairs 保存失败只写日志就返回，调用方以为已保存。�
 """
 import glob
 import json
-import os
 
-import pytest
 
 from core.config_manager import ConfigManager
 from domain.alt_material import alt_manager
@@ -22,8 +20,8 @@ def test_corrupt_config_backed_up_not_destroyed(tmp_path):
     cfg = tmp_path / "config.json"
     cfg.write_text('{"version": "1.0", "broken": ', encoding="utf-8")   # 非法 JSON
 
-    manager = ConfigManager(config_path=cfg)
-
+    # 触发 ConfigManager 加载损坏 JSON（构造副作用：备份 .bad_* 并重写默认配置）
+    ConfigManager(config_path=cfg)
     assert _bad_files(str(cfg)), "损坏的配置必须留下 .bad_* 备份"
     backup = _bad_files(str(cfg))[0]
     assert "broken" in open(backup, encoding="utf-8").read(), "备份内容应为原始损坏内容"

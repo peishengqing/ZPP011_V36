@@ -10,7 +10,7 @@
 """
 
 import pandas as pd
-from typing import List, Dict, Optional, Callable
+from typing import List, Dict, Callable
 from gui_pyside6.services.audit_service import audit_service
 from gui_pyside6.services.read_status_service import ReadStatusService
 

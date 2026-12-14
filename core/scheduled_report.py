@@ -14,7 +14,7 @@ import threading
 # 一旦执行就 AttributeError（该模块当前全仓零引用，故长期未暴露）。
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Optional, Callable
+from typing import Optional
 
 from core.config_manager import ConfigManager
 
@@ -108,7 +108,6 @@ class ScheduledReportScheduler:
         """执行定时报表任务"""
         schedule_config = self.config.get('scheduled_reports', {})
         output_dir = schedule_config.get('output_dir', '')
-        include_ppt = schedule_config.get('include_ppt', False)
 
         if not output_dir:
             # 使用默认输出目录（上次导出目录）

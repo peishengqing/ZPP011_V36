@@ -232,7 +232,6 @@ class AuditService:
     
     def mark_all_audited(self, data_ids: List[str], new_values: Dict[str, float], audit_note: str, user_id: str):
         """批量完成审核"""
-        current_time = datetime.now()
         
         for data_id in data_ids:
             if data_id not in new_values:

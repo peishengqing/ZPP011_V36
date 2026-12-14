@@ -7,8 +7,6 @@
 
 import os
 import json
-import sys
-import pandas as pd
 
 def _get_config_path():
     """获取配置文件路径（用户目录，可写）"""
@@ -164,9 +162,9 @@ def get_display_text(material_tuple):
         return str(material_tuple)
     
     if len(material_tuple) >= 3:
-        factory, code, name = material_tuple[0], material_tuple[1], material_tuple[2]
+        code, name = material_tuple[1], material_tuple[2]
     elif len(material_tuple) == 2:
-        factory, code, name = '', material_tuple[0], material_tuple[1]
+        code, name = material_tuple[0], material_tuple[1]
     else:
         return str(material_tuple)
     

@@ -10,10 +10,9 @@
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTextEdit,
-    QGroupBox, QFormLayout, QScrollArea, QSplitter, QPushButton, QSizePolicy
+    QGroupBox, QFormLayout, QSplitter, QPushButton, QSizePolicy
 )
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor
 
 import pandas as pd
 from gui_pyside6.themes.tokens import num_font, FONT_PT

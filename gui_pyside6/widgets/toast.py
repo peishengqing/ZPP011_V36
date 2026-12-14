@@ -2,8 +2,7 @@
 """Toast 消息提示控件"""
 
 from PySide6.QtWidgets import QWidget, QLabel, QHBoxLayout
-from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QRect, QEasingCurve
-from PySide6.QtGui import QFont
+from PySide6.QtCore import Qt, QTimer
 
 
 def toast(message, level='info', parent=None, duration=3000):

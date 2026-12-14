@@ -12,28 +12,15 @@ logger = logging.getLogger(__name__)
 import pandas as pd
 import numpy as np
 from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from openpyxl.chart import BarChart, LineChart, Reference
+from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 from datetime import datetime
 import os
 import re
 import glob as _glob
-import sys as _sys
-import threading
 import time
 import json
-import tempfile
-import subprocess
-import queue
-import traceback
-import shutil
-import sqlite3
-import zipfile
 from config.settings import DEFAULT_THRESHOLD
-
-# 模块化组件
-from domain.alt_material import alt_manager
 
 # Sheet 构建函数（第五步抽取）
 from analysis.excel_builder.sheet1_summary import build_sheet1
@@ -287,9 +274,9 @@ def do_analysis_v2(
         print("[诊断] 数值列检查完成")
         # 同时写入诊断日志文件
         with open(_diag_log, 'a', encoding='utf-8') as _f:
-            _f.write(f"\n=== 数值列检查完成 ===\n")
+            _f.write("\n=== 数值列检查完成 ===\n")
             _f.write(f"df.shape: {df.shape}\n")
-            _f.write(f"数值列检查: 完成\n\n")
+            _f.write("数值列检查: 完成\n\n")
             _f.write(f"'组件单位' in df.columns: {'组件单位' in df.columns}\n")
     report_progress(2, "2/5 正在解析生产数据", 15)
 
@@ -398,7 +385,7 @@ def do_analysis_v2(
 
         if not code_cols and not name_cols:
             if progress_callback:
-                progress_callback(-1, f"⚠ 未找到编码/名称列，跳过搜索", 0)
+                progress_callback(-1, "⚠ 未找到编码/名称列，跳过搜索", 0)
         else:
             # 构建mask
             mask = None

@@ -10,7 +10,6 @@ from analysis.debug_util import dprint
 # 尝试导入 openpyxl（用于颜色填充）
 try:
     from openpyxl.styles import PatternFill
-    from openpyxl import load_workbook
     HAS_OPENPYXL = True
 except ImportError:
     HAS_OPENPYXL = False
@@ -34,7 +33,6 @@ def build_sheet1(df, report_progress, progress_idx=1):
 
     summary_rows = []
     idx = 1
-    col_p = '偏差率(%)'
 
     for (factory, ws_name, mat_cat), grp in df.groupby(['工厂', '车间', '物料分类']):
         pos_dev = grp[grp['材料偏差'] > 0]

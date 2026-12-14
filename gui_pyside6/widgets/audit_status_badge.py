@@ -5,7 +5,7 @@
 显示在数据列表中，表示各行的审核状态
 """
 
-from PySide6.QtWidgets import QLabel, QPushButton
+from PySide6.QtWidgets import QLabel
 from PySide6.QtCore import Qt, Signal
 
 

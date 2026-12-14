@@ -7,25 +7,23 @@ ZPP011 主窗口 (PySide6 迁移版)
 
 import os
 import time
-import json
 import traceback
 from datetime import datetime
 import pandas as pd
 import re
 
 from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QApplication, QMainWindow, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QFileDialog,
-    QHeaderView, QDialog, QDialogButtonBox, QSplitter,
+    QHeaderView, QDialog, QDialogButtonBox,
     QComboBox, QAbstractItemView, QMessageBox, QTableWidgetItem, QTableWidget,
-    QMenu, QProgressDialog, QInputDialog,
-    QToolButton,
-    QTreeWidget, QTreeWidgetItem,      # v43.165 半成品分类树
+    QMenu, QProgressDialog,
+    # v43.165 半成品分类树
 )
 from PySide6.QtCore import (
-    Qt, QPoint, QTimer, QItemSelection, QItemSelectionModel, QModelIndex, Signal,
+    Qt, QPoint, QTimer, QModelIndex, Signal,
 )
-from PySide6.QtGui import QFont, QFontMetrics, QShortcut, QKeySequence, QAction
+from PySide6.QtGui import QFont, QFontMetrics, QShortcut, QKeySequence
 
 # 导入组件
 from gui_pyside6.components.menu_bar import MenuBarComponent
@@ -40,7 +38,7 @@ from gui_pyside6.models.data_frame_model import DataFrameModel, AuditProxyModel
 from gui_pyside6.themes.tokens import SIZE_PX
 from gui_pyside6.widgets.toast import toast
 from gui_pyside6.workers.report_workers import (
-    _FullReportWorker, _PptReportWorker, _FileReadWorker, _FullCacheWorker,
+    _FileReadWorker, _FullCacheWorker,
 )
 from gui_pyside6.widgets.filter_panel import FilterPanel
 from gui_pyside6.widgets.stats_cards import StatsCardsWidget
@@ -48,34 +46,24 @@ from gui_pyside6.widgets.unread_summary_popup import UnreadSummaryPopup
 from gui_pyside6.widgets.sort_badge_header import SortBadgeHeader
 from gui_pyside6.dialogs.unit_summary_dialog import UnitSummaryDialog
 from gui_pyside6.dialogs.alert_dialog import AlertDialog
-from gui_pyside6.dialogs.deviation_warning_dialog import DeviationWarningDialog
 
 from gui_pyside6.dialogs.quarantine_dialog import QuarantineDialog
-from gui_pyside6.dialogs.data_stability_dialog import DataStabilityDialog
-from gui_pyside6.dialogs.quarantine_review_dialog import QuarantineReviewDialog
-from gui_pyside6.dialogs.alt_chain_dialog import AltChainDialog
-from gui_pyside6.dialogs.material_profile_dialog import MaterialProfileDialog, normalize_text
+from gui_pyside6.dialogs.material_profile_dialog import normalize_text
 from core.auto_quarantine import (
     build_all_summary,
     load_auto_quarantine_config,
 )
-from gui_pyside6.dialogs.dashboard_dialog import DashboardDialog
 from gui_pyside6.dialogs.import_wizard_dialog import ImportWizard
 from gui_pyside6.dialogs.health_check_dialog import HealthCheckDialog
 from gui_pyside6.viewmodels.analysis_vm import AnalysisViewModel
-from core.alert_monitor import AlertMonitor, filter_alt_alerts
+from core.alert_monitor import AlertMonitor
 from core import threshold_config as _thr
-from domain.alt_material.alt_manager import (
-    load_alt_pairs,
-    save_alt_pairs,
-    DEFAULT_ALT_PAIRS,
-)
 from core.config_manager import ConfigManager
 
-from core.fingerprint import calc_fingerprint
-from core.read_status import record_deviation_change, upsert_material_names, get_material_names
+
+from core.read_status import upsert_material_names
 from gui_pyside6.services.data_service import DataService
-from utils.version_history import VERSION_HISTORY, APP_NAME, AUTHOR
+from utils.version_history import VERSION_HISTORY
 
 from gui_pyside6.controllers.analysis_controller import AnalysisController
 from gui_pyside6.controllers.audit_controller import AuditController
@@ -147,8 +135,8 @@ class _PptViewShim:
         必然 AttributeError 并被 except 吞掉，日志实际从未输出）。"""
         try:
             self._log_emit(msg, level)
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="debug")  # P2（无害路径，按治理清单补 debug）
 
 
 def _open_file(filepath):
@@ -156,6 +144,16 @@ def _open_file(filepath):
     from gui_pyside6.utils.file_launcher import open_path
 
     return open_path(filepath)
+
+
+def _log_swallow(exc, level="info"):
+    """静默吞错整改（v44.51，按《静默吞错治理清单_20261115.md》纪律）：
+    except 块只改 "pass -> _log_swallow(...)"，P1 warning / P2 debug，exc_info 带栈。"""
+    try:
+        from core.logger import get_logger
+        get_logger("ZPP011").log(level, "%s 失败: %s" % (__name__, exc), exc_info=True)
+    except Exception:
+        pass
 
 
 class MainWindow(QMainWindow):
@@ -1355,8 +1353,8 @@ class MainWindow(QMainWindow):
         try:
             _mode = "自动" if getattr(self, "_monitor_auto_loading", False) else "手动"
             self._analysis_time_label.setText(f"分析中…（{_mode}）")
-        except RuntimeError:
-            pass
+        except RuntimeError as _e:
+            _log_swallow(_e, level="debug")  # P2（无害路径，按治理清单补 debug）
 
         if self._countdown_timer is None:
             self._countdown_timer = QTimer(self)
@@ -1452,8 +1450,8 @@ class MainWindow(QMainWindow):
                     self.log(f"⚠ 数据预处理降级（数据可能不完整）：{_p_err}", "error")
                     toast("数据预处理未完整完成，部分已读/审核状态可能丢失（详见日志）",
                           level="warning", parent=self)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
             # 新增：分析完成后按「自动已读规则中心」配置自动标已读，并逐规则报告命中数
             self._auto_read_by_rules(processed_df)
             # 新增：隔离区已读对账（仅管理隔离区记录的已读/未读，与规则中心互斥）
@@ -1476,8 +1474,8 @@ class MainWindow(QMainWindow):
             # 这里用自动已读之后的 processed_df 再刷一次，保证 KPI/底部未读/主表口径一致。
             try:
                 self.stats_cards.refresh(processed_df)
-            except Exception:
-                pass
+            except Exception as _e:
+                _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
             # 主表空态提示（未读被清光时解释原因）：显式刷一次，不靠 layoutChanged 时序
             self._update_main_empty_hint()
             self._analysis_params = self.analysis_controller.get_analysis_params()
@@ -1488,8 +1486,8 @@ class MainWindow(QMainWindow):
                 _src = os.path.basename(getattr(self, "current_input_file", "") or "")
                 self.title_bar.set_data_context(
                     _src or "未知文件", _dt.now().strftime("%Y-%m-%d %H:%M"))
-            except Exception:
-                pass
+            except Exception as _e:
+                _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
 
             # 注意：完整报告缓存由后台线程(_FullCacheWorker)生成，主线程绝不等待，
             # 否则分析完成后标题栏会显示「未响应」。导出完整报告时优先复制该缓存。
@@ -1582,8 +1580,8 @@ class MainWindow(QMainWindow):
         """
         try:
             self.progress_label.setText(f"完整报告缓存：{step_name}（{percent}%）")
-        except RuntimeError:
-            pass  # 窗口已销毁（worker 可能比窗口活得久）
+        except RuntimeError as _e:
+            _log_swallow(_e, level="warning")  # 窗口已销毁（worker 可能比窗口活得久）
 
     def _finish_cache_phase(self):
         """完整报告缓存结束（新生成或复用已有缓存）：计时器收口，6s 后自动收起进度面板。"""
@@ -1595,8 +1593,8 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(6000, self._auto_collapse_progress_after_analysis)
         try:
             self.statusBar().showMessage("完整报告缓存已生成（Sheet6~10 + Excel）", 4000)
-        except RuntimeError:
-            pass
+        except RuntimeError as _e:
+            _log_swallow(_e, level="debug")  # P2（无害路径，按治理清单补 debug）
 
     def _on_stats_visibility_changed(self, visible: bool):
         self.ui_settings_controller.on_stats_visibility_changed(visible)
@@ -1624,8 +1622,8 @@ class MainWindow(QMainWindow):
                 self.bottom_bar.set_unread(int((df["_read"] == 0).sum()))
             # 左栏「审核队列 / 隔离区」徽标与状态条同一时刻口径一致
             self.left_panel_component.refresh_counts(df)
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
 
     def _update_analysis_time_label(self, mode, elapsed=None):
         self.ui_settings_controller.update_analysis_time_label(mode, elapsed)
@@ -1668,8 +1666,8 @@ class MainWindow(QMainWindow):
         try:
             from core import analysis_run_history as history
             history.set_cache_elapsed(run_id, max(0.0, time.perf_counter() - start))
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="debug")  # P2（无害路径，按治理清单补 debug）
 
     def _persist_last_import(self, mode, df):
         """把最近一次导入/分析落盘（触发方式 + 时刻 + 数据源 + 行数），
@@ -1690,8 +1688,8 @@ class MainWindow(QMainWindow):
             _os.makedirs(_d, exist_ok=True)
             with open(_os.path.join(_d, "last_import.json"), "w", encoding="utf-8") as _f:
                 _json.dump(_rec, _f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
 
     def _on_manual_marked(self, n):
         """手动标记已读后累计计数并刷新标签（来自 audit_controller / 两个弹窗的回调）。"""
@@ -1709,8 +1707,8 @@ class MainWindow(QMainWindow):
             self._analysis_time_label.setText(
                 f"分析失败（{_analysis_mode}）{time.strftime('%m-%d %H:%M:%S')}"
             )
-        except RuntimeError:
-            pass
+        except RuntimeError as _e:
+            _log_swallow(_e, level="debug")  # P2（无害路径，按治理清单补 debug）
         # 若是监控文件夹自动加载失败，不弹模态错误框，避免"未响应"；改为 toast + 日志，并允许重试
         if getattr(self, "_monitor_auto_loading", False):
             self._monitor_auto_loading = False
@@ -1773,8 +1771,8 @@ class MainWindow(QMainWindow):
         # 预处理（恢复已读状态+审核结果）直接同步执行，DB 操作 ~0.2s 不卡
         try:
             updated_df = self.data_service.preprocess_audit_data(updated_df, self.view_model.df)
-        except Exception:
-            pass  # 降级，用原始 updated_df
+        except Exception as _e:
+            _log_swallow(_e, level="warning")  # 降级，用原始 updated_df
 
         # 强制清理 AI建议列：有则清空，确保主表不再出现 mock/胡说八道文案
         if "AI建议" in updated_df.columns:
@@ -1961,8 +1959,8 @@ class MainWindow(QMainWindow):
         self._cached_input_mtime = None
         try:
             self.log("[分析] 源文件已修改，丢弃旧缓存并重新读取", "info")
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
         return True
 
     def _on_file_loaded(self, df, file_path):
@@ -1988,8 +1986,8 @@ class MainWindow(QMainWindow):
             # 失败时静默降级（名称只是锦上添花，绝不阻断加载主流程）。
             try:
                 self._persist_material_names(df)
-            except Exception:
-                pass
+            except Exception as _e:
+                _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
             if hasattr(self, 'preview_label') and self.preview_label:
                 self.preview_label.setText(self._format_preview_stats(df))
             # 数据读到 → 自动展开「数据预览」面板
@@ -2057,8 +2055,8 @@ class MainWindow(QMainWindow):
                 for col in range(model.columnCount()):
                     if self.table_view.columnWidth(col) <= 1:
                         visible_cols -= 1
-            except Exception:
-                pass
+            except Exception as _e:
+                _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
 
         lines = [f"总行数：{len(df)} 行"]
         if factory_col:
@@ -2276,8 +2274,8 @@ class MainWindow(QMainWindow):
         self.table_view.setModel(self.proxy_model)
         try:
             self.table_view.selectionModel().selectionChanged.connect(self._on_selection_changed)
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
         self.source_model.dataChanged.connect(self._update_summary)
         self.source_model.dataRefreshed.connect(self._update_summary)
         # self.source_model.dataChanged.connect(self._refresh_stats_cards)  # stats_cards 已删除
@@ -2355,8 +2353,8 @@ class MainWindow(QMainWindow):
         try:
             self.bottom_bar.refresh_from_df(df)
             self.left_panel_component.refresh_counts(df)
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
         # 真实数据载入后，弹未读汇总（非模态 + 延迟到渲染完成后，避免卡顿）
         if getattr(self, '_pending_unread_summary', False):
             self._pending_unread_summary = False
@@ -2365,8 +2363,8 @@ class MainWindow(QMainWindow):
         # 数据变化（隔离/标记已读等）→ 实时刷新已弹出的未读汇总弹窗
         try:
             self._refresh_unread_popup()
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
 
     def _schedule_unread_summary(self):
         """标记「本次为真实数据载入」，待 _on_view_model_data_changed 末尾弹未读汇总。"""
@@ -2386,8 +2384,8 @@ class MainWindow(QMainWindow):
                 df = self.source_model.getDataFrame()
                 if df is not None and not df.empty:
                     return df
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="debug")  # P2（无害路径，按治理清单补 debug）
         return getattr(self.view_model, 'df', None)
 
     def _unread_audit_masks(self, df):
@@ -2547,8 +2545,8 @@ class MainWindow(QMainWindow):
         except RuntimeError:
             # C++ 对象已销毁，丢弃引用即可
             self._unread_popup = None
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
 
     def mark_rows_read_by_ids(self, data_ids):
         """把一组 data_id 手动标记为已读（v44.07 未读看板「标记已读」入口）。
@@ -2657,14 +2655,14 @@ class MainWindow(QMainWindow):
         try:
             if level != "debug":
                 self.statusBar().showMessage(f"[{level}] {msg}", 5000)
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="debug")  # P2（日志输出本身失败，按治理清单补 debug）
         # 2) 落盘（复用项目统一 logger，自动去重 handler）
         try:
             from core.logger import get_logger
             get_logger("ZPP011").info("%s", f"[{level}] {msg}")
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="warning")  # P1（配置/导入失败留痕，按治理清单）
 
     # -----------------------------------------------------------
     # 数据相关
@@ -2727,8 +2725,8 @@ class MainWindow(QMainWindow):
             ep.blockSignals(True)
             ep.setText(order_text)
             ep.blockSignals(False)
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
         keys = {"_process_order": order_text}
         # v43.153：记下「本次联动前」的条件，作为 0 行回退的基底。
         # 不能用 _link_snapshot（那是首次联动前的快照，可能已含上一轮联动条件），
@@ -2741,8 +2739,8 @@ class MainWindow(QMainWindow):
             factory_val = record.get("工厂")
             if factory_val is not None and str(factory_val).strip():
                 keys["工厂"] = str(factory_val).strip()
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
 
         # v43.150：v43.149 及之前只按订单过滤 → 一个订单几十行时联动视图无法定位到具体物料
         # （原辅料订单本机实测最多 39 行）。这里叠加物料条件，把钻取收敛到「该订单的该物料」。
@@ -2856,8 +2854,8 @@ class MainWindow(QMainWindow):
                 ep.blockSignals(True)
                 ep.setText(ret[1])
                 ep.blockSignals(False)
-            except Exception:
-                pass
+            except Exception as _e:
+                _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
             if ret[0] and self._main_row_visible_for_data_id(ret[0]):
                 self._locate_row_in_main_table(ret[0], silent=True)
         self.main_table.clear_link_banner()
@@ -2943,8 +2941,8 @@ class MainWindow(QMainWindow):
                 keys["工厂"] = fac
                 parts.insert(0, fac.split("-")[-1])
             self._apply_focus_filters(keys, " · ".join(parts) + "（来自管理看板）")
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
 
     def _filter_main_table_to_workshop(self, factory, workshop, source_label="车间批量筛选"):
         """按 工厂+车间 聚焦主表（可撤销，复用联动钻取快照/横幅机制）。
@@ -2975,8 +2973,8 @@ class MainWindow(QMainWindow):
             cur = self.proxy_model.getCustomFilters() or {}
             if cur.get('_read_status') not in (None, '', '全部'):
                 drop = ('_read_status',)
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
         try:
             self._apply_focus_filters(keys, label, drop_keys=drop)
             rows = self.proxy_model.rowCount()
@@ -2984,8 +2982,8 @@ class MainWindow(QMainWindow):
                 from gui_pyside6.widgets.toast import toast
                 toast("🔍 已聚焦 %s · %s（%d 行）" % (factory or "全部工厂", workshop, rows),
                       "success", parent=self, duration=6000)
-            except Exception:
-                pass
+            except Exception as _e:
+                _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
             return True
         except Exception as e:
             self.log("[车间下钻] 失败: %s" % e, "error")
@@ -3006,8 +3004,8 @@ class MainWindow(QMainWindow):
         result = self.data_controller._on_factory_changed(factory_name)
         try:
             self.title_bar.set_current_factory(factory_name)
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
         return result
 
     def _on_factory_picked(self, code):
@@ -3035,13 +3033,13 @@ class MainWindow(QMainWindow):
             keys = list(getattr(self.analysis_controller, 'factory_data', {}) or {})
             try:
                 self.title_bar.set_available_factories(keys)
-            except Exception:
-                pass
+            except Exception as _e:
+                _log_swallow(_e, level="debug")  # P2（无害路径，按治理清单补 debug）
             picked = pick_startup_factory(keys)
             if picked is not None:
                 return picked
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="debug")  # P2（无害路径，按治理清单补 debug）
         return '全部'
 
     # -----------------------------------------------------------
@@ -3062,8 +3060,8 @@ class MainWindow(QMainWindow):
         try:
             if self.proxy_model is not None:
                 self.bottom_bar.set_filtered(self.proxy_model.rowCount())
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
 
     def _update_main_empty_hint(self):
         """主表「筛选后 0 条」空态提示。
@@ -3093,8 +3091,8 @@ class MainWindow(QMainWindow):
                 text = "当前筛选 0 条 · 共 %d 条。可调整右侧筛选面板条件" % total
             self.main_table.set_empty_hint_text(text)
             self.main_table.set_empty_hint_visible(True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _log_swallow(_e, level="warning")  # P1（可吞但必须留痕，按治理清单）
 
     def _update_selection_summary(self, col_sums: dict):
         """更新选中行合计到底部栏"""
@@ -3472,7 +3470,6 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, obj, event):
         from PySide6.QtCore import QEvent
-        from PySide6.QtGui import QKeyEvent
         et = event.type()
         # —— Ctrl 状态跟踪（多级排序用）——
         if et == QEvent.KeyPress and event.key() == Qt.Key_Control:
@@ -3677,9 +3674,9 @@ class MainWindow(QMainWindow):
                     _w.wait(3000)
                 else:
                     _w.wait(3000)
-            except RuntimeError:
+            except RuntimeError as _e:
                 # 底层 C++ 对象已被 deleteLater 回收，忽略即可
-                pass
+                _log_swallow(_e, level="debug")  # P2（无害路径，按治理清单补 debug）
             setattr(self, _attr, None)
         # v43.379: 关闭前只【检测并提示】隔离区不一致，绝不静默写库。
         # 旧版 silent=True 静默补写是 2026-11-16 事故根源（把清库后内存未同步的

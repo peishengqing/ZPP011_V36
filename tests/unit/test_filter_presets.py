@@ -178,7 +178,6 @@ def _main_df(n=8):
 
 
 def _current_data_id(w):
-    from PySide6.QtCore import QModelIndex  # noqa: F401  保持与主链路同样的映射方式
     idx = w.table_view.selectionModel().currentIndex()
     if not idx.isValid():
         return ""

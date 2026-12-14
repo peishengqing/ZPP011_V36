@@ -6,7 +6,7 @@ using PySide6's QObject and signal/slot mechanism.
 """
 
 import logging
-from typing import Any, Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from PySide6.QtCore import QObject, Signal
 

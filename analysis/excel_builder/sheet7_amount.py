@@ -6,7 +6,6 @@ sheet7_amount.py — Sheet7 偏差金额分析（v36 抽取，未修改逻辑）
 本模块接收 wb 对象，在函数内部创建 ws_amt 工作表并写入数据。
 analyzer.py 调用 build_sheet7(wb, df, report_progress) 执行。
 """
-import pandas as pd
 from analysis.excel_builder.write_sheet_util import ensure_numeric_cols
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter

@@ -8,7 +8,7 @@
 - 重做被撤销的操作
 """
 
-from typing import List, Dict, Optional, Callable
+from typing import List, Dict, Optional
 from dataclasses import dataclass
 import pandas as pd
 

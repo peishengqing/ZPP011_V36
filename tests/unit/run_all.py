@@ -8,11 +8,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 # ===== test_config =====
 from config import (
-    DEFAULT_THRESHOLD, THRESHOLD_DESC, COLORS, FONTS,
-    ANOMALY_TYPES, ANOMALY_DESC,
+    DEFAULT_THRESHOLD, COLORS, ANOMALY_TYPES,
     BASE_DIR, OUTPUT_DIR, TEMP_DIR,
     APP_NAME, VERSION, WINDOW_WIDTH, WINDOW_HEIGHT,
-    AUDIT_DB_NAME, MAX_EXCEL_ROWS
 )
 
 assert isinstance(DEFAULT_THRESHOLD, float) and DEFAULT_THRESHOLD == 10.0
@@ -69,7 +67,7 @@ with tempfile.TemporaryDirectory() as tmpdir:
             # alt_manager saves as list-of-tuples, NOT dicts
             test_pairs = [('MAT001', 'MAT002'), ('MAT003', 'MAT004')]
             save_alt_pairs(test_pairs)
-            assert os.path.exists(tmp_path), f'File not created'
+            assert os.path.exists(tmp_path), "File not created"
             loaded = load_alt_pairs()
             assert len(loaded) == 2
             # _normalize_pairs returns tuples: (code, name)

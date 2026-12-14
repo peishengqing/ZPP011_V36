@@ -3,13 +3,12 @@
 
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
-    QPushButton, QLabel, QFileDialog, QInputDialog, QMenu,
+    QPushButton, QLabel, QFileDialog, QMenu,
     QComboBox,
 )
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
 import datetime
-import os
 
 
 from gui_pyside6.components import dialog_chrome, message_box
