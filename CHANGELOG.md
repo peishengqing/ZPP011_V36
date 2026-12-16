@@ -4,6 +4,17 @@
 
 ---
 
+## v44.53 — 工程治理收尾：死模块归档 + 看板入口去重
+
+**发布日期：2026-12-16**
+
+- **① 死模块归档**：4 个**零功能引用**模块移出仓库、本地保留在 `_archive/`（保目录结构，可恢复）——`utils/data_inspection.py`（137 行，全仓库零引用）、`gui_pyside6/services/undo_redo_service.py` 与 `smart_search_service.py`（各约 180 行，仅有自身模块级单例、无任何调用方）、`core/scheduled_report.py`（159 行，`ScheduledReportScheduler` 无实例化点）。核实链：全仓库 import 引用 + `tests/` 引用 + `importlib`/`getattr` 动态引用 + `__init__.py` 再导出 + config 启用项，**五项全空**才归档；主窗口链 import 冒烟通过。
+- **② 看板入口去重**：`dashboard_controller.py` 的 `_show_neg_loss_dashboard` 与 `_show_pos_loss_dashboard` 原为 93% 相同的复制件（各约 50 行：取数 + 27 列白名单**逐字一致** + `DashboardShell` 组装）。抽两个公共方法收敛：`_prepare_board_sub(extra_cols)` 取数裁列（未读看板同源白名单 +3 状态列，一并复用）、`_assemble_shell_board(...)` 统一组装顺序（`attach_shell` 必须在 `set_content` 之前的控件位置契约保留在注释里）。两方法各剩 `try` + 两次调用；**口径判定仍在各自 Content 类里**（`NegLossContent._core_mask` / `PosLossContent._core_mask`），零行为改动。`_BOARD_CANDIDATES` 收口为类常量，并同步修正文件头的白名单纪律注释（原注释「刻意不抽」的顾虑在白名单逐字一致的三者间不成立，已在注释中写明边界）。
+- **③ 数据卫生（不进代码）**：`~/.zpp011_audit/` 10 份手工备份留最近 3 份，删 7 份 9-19~11-7 旧备份（约 92MB）+ 9-6 的 `_recovery_needed.flag`（全仓库零代码引用）。
+- **验证**：`py_compile` + `pyflakes` + 主窗口/控制器 import 冒烟通过；全量门禁（克隆叠放）EXIT=0。
+
+---
+
 ## v44.52 — 工程健康小件：README 刷新 + .gitattributes + 忽略运行时 UI 状态
 
 **发布日期：2026-12-16**

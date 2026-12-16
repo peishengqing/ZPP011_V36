@@ -12,7 +12,9 @@
   - components/left_panel.py:316  self.mw._show_semi_detail_window(category)
 
 各方法保留的硬编码列白名单（candidates / required_cols）是刻意不动：它们是各看板
-双击定位与 data_id 生成的依据，抽成公共函数反而会掩盖各看板口径差异。
+双击定位与 data_id 生成的依据。例外：负损/正损/未读三者的白名单逐字一致（仅未读
+多 3 个状态列），v44.53 起并入 _BOARD_CANDIDATES + _prepare_board_sub 共享，
+shell 组装流程由 _assemble_shell_board 统一；其余看板白名单仍各自维护。
 """
 
 import pandas as pd
@@ -458,45 +460,63 @@ class DashboardController:
             QMessageBox.critical(self.mw, "错误", f"打开偏差率预警看板失败: {e}")
 
 
+    # 负损/正损/未读看板共用的列白名单（三者逐字一致，仅未读看板多 3 个状态列）；
+    # 是各看板双击定位与 data_id 生成的依据，增删列须三处同步评估。
+    _BOARD_CANDIDATES = [
+        "订单日期", "订单类型", "流程订单", "物料编码", "物料名称", "物料描述",
+        "工厂", "工厂名称",
+        "车间", "组件物料类型", "组件物料类型描述", "单位",
+        "数量-定额", "定额", "数量-实际", "实际", "偏差数量", "偏差率(%)",
+        "偏差金额", "净偏差数量", "净偏差金额", "是否替代料",
+        "备注", "备注原因", "备注来源", "半成品重分类", "data_id", "_read",
+    ]
+
+    def _prepare_board_sub(self, extra_cols=()):
+        """取主表并按列白名单裁剪（负损/正损/未读看板共用）。
+
+        返回裁剪后的 sub；无数据时弹提示并返回 None。缺「半成品重分类」时
+        补空列（其 _semi_class_mask 有 v43.148 三层兜底，不靠该列也筛得出来）。
+        """
+        df = self.mw._get_master_df()
+        if df is None or df.empty:
+            QMessageBox.information(self.mw, "提示", "暂无数据，请先分析")
+            return None
+        candidates = self._BOARD_CANDIDATES + list(extra_cols)
+        keep = [c for c in candidates if c in df.columns]
+        sub = df[keep].copy() if keep else df.copy()
+        if "半成品重分类" not in sub.columns:
+            sub["半成品重分类"] = ""
+        return sub
+
+    def _assemble_shell_board(self, board_key, window_title, shell_title,
+                              content_cls, status_subject, sub):
+        """DashboardShell + Content 组合的通用组装与呈现（v44.53）。
+
+        负损/正损看板同构（v43.334 起统一外壳）：差别仅在 content 类与文案，
+        组装顺序固定为 set_data → attach_shell（必须在 set_content 之前，
+        否则外壳拿不到控件位置）→ set_content → set_status → _present_board。
+        """
+        content = content_cls(self.mw)
+        content.set_data(sub)
+        shell = DashboardShell(self.mw)
+        shell.set_title(shell_title)
+        content.attach_shell(shell)
+        shell.set_content(content)
+        shell.set_status("已加载%s数据 · 共 %d 条记录" % (status_subject, len(sub)))
+        self._present_board(
+            board_key,
+            "%s - ZPP011 %s" % (window_title, VERSION_HISTORY[0]['version']),
+            shell, content=content)
+
     def _show_neg_loss_dashboard(self):
         """手动打开负损(含未投料)看板：名称含关键词 且 负损(含未投料)，独立于隔离区。"""
         try:
-            df = self.mw._get_master_df()
-            if df is None or df.empty:
-                QMessageBox.information(self.mw, "提示", "暂无数据，请先分析")
+            sub = self._prepare_board_sub()
+            if sub is None:
                 return
-
-            # 保留关键列（含数量-实际/数量-定额 供负损计算，备注列供优先展示）
-            candidates = [
-                "订单日期", "订单类型", "流程订单", "物料编码", "物料名称", "物料描述",
-                "工厂", "工厂名称",
-                "车间", "组件物料类型", "组件物料类型描述", "单位",
-                "数量-定额", "定额", "数量-实际", "实际", "偏差数量", "偏差率(%)",
-                "偏差金额", "净偏差数量", "净偏差金额", "是否替代料",
-                "备注", "备注原因", "备注来源", "半成品重分类", "data_id", "_read",
-            ]
-            keep = [c for c in candidates if c in df.columns]
-            sub = df[keep].copy() if keep else df.copy()
-            if "半成品重分类" not in sub.columns:
-                sub["半成品重分类"] = ""
-
-            # --- 新版：使用 DashboardShell + NegLossContent ---
-            content = NegLossContent(self.mw)
-            content.set_data(sub)
-
-            shell = DashboardShell(self.mw)
-            shell.set_title("负损(含未投料)看板")
-            # 第二期：筛选控件由内容组件交给外壳摆放（常驻条 + 抽屉三组 + 操作条），
-            # 必须在 set_content 之前挂上，否则外壳拿不到控件位置
-            content.attach_shell(shell)
-            shell.set_content(content)
-            shell.set_status("已加载负损数据 · 共 {} 条记录".format(len(sub)))
-
-            # v43.340：非模态多开，三个看板可同时对照（取数/口径零改动）
-            self._present_board(
-                "neg_loss",
-                "负损(含未投料).看板 - ZPP011 %s" % VERSION_HISTORY[0]['version'],
-                shell, content=content)
+            self._assemble_shell_board(
+                "neg_loss", "负损(含未投料).看板", "负损(含未投料)看板",
+                NegLossContent, "负损", sub)
         except Exception as e:
             QMessageBox.critical(self.mw, "错误", f"打开负损看板失败: {e}")
 
@@ -508,25 +528,12 @@ class DashboardController:
         数据源走 mw._get_master_df()，避免看板数 ≠ 弹窗数。
         """
         try:
-            df = self.mw._get_master_df()
-            if df is None or df.empty:
-                QMessageBox.information(self.mw, "提示", "暂无数据，请先分析")
+            # 列白名单与负损看板一致（未读看板只是换了一套筛选维度，底层数据同源），
+            # 另多 3 个状态列供「隔离区/变动提醒/替代料」未读聚合判定
+            sub = self._prepare_board_sub(
+                extra_cols=["_post_audit_changed", "_quarantined"])
+            if sub is None:
                 return
-
-            # 列白名单与负损看板一致（未读看板只是换了一套筛选维度，底层数据同源）
-            candidates = [
-                "订单日期", "订单类型", "流程订单", "物料编码", "物料名称", "物料描述",
-                "工厂", "工厂名称",
-                "车间", "组件物料类型", "组件物料类型描述", "单位",
-                "数量-定额", "定额", "数量-实际", "实际", "偏差数量", "偏差率(%)",
-                "偏差金额", "净偏差数量", "净偏差金额", "是否替代料",
-                "备注", "备注原因", "备注来源", "半成品重分类", "data_id", "_read",
-                "_post_audit_changed", "_quarantined",
-            ]
-            keep = [c for c in candidates if c in df.columns]
-            sub = df[keep].copy() if keep else df.copy()
-            if "半成品重分类" not in sub.columns:
-                sub["半成品重分类"] = ""
 
             # 非模态多开（与负损/正损/半成品一致，可同时对照）
             from gui_pyside6.shells.unread_dashboard import UnreadDashboard
@@ -544,47 +551,16 @@ class DashboardController:
         与负损看板「0<=实际<定额（含未投料）」互补：本看板看的是**超投**那一侧，
         实测 2026-10-10 数据正损子集 614 行（负损 785 / 未投料 131 / 疑似投错 238
         / 持平 397）。判定在 `PosLossContent._pos_loss_mask` 内，本方法只负责取数。
-        v43.334：迁至 DashboardShell + PosLossContent 组合，与负损看板统一外壳。
+        v43.334：迁至 DashboardShell + PosLossContent 组合，与负损看板统一外壳；
+        v44.53：取数与组装流程并入 _prepare_board_sub / _assemble_shell_board。
         """
         try:
-            df = self.mw._get_master_df()  # 与主表同源，避免两边数对不上
-            if df is None or df.empty:
-                QMessageBox.information(self.mw, "提示", "暂无数据，请先分析")
+            sub = self._prepare_board_sub()
+            if sub is None:
                 return
-            # 列白名单与负损看板保持一致（正损看板是它的完整复制件），
-            # 差别只在对话框内部的口径，故同步维护 v43.176 补的工厂列。
-            candidates = [
-                "订单日期", "订单类型", "流程订单", "物料编码", "物料名称", "物料描述",
-                "工厂", "工厂名称",
-                "车间", "组件物料类型", "组件物料类型描述", "单位",
-                "数量-定额", "定额", "数量-实际", "实际", "偏差数量", "偏差率(%)",
-                "偏差金额", "净偏差数量", "净偏差金额", "是否替代料",
-                "备注", "备注原因", "备注来源", "半成品重分类", "data_id", "_read",
-            ]
-            keep = [c for c in candidates if c in df.columns]
-            sub = df[keep].copy() if keep else df.copy()
-            # 与负损看板同：缺「半成品重分类」时补空列，保证看板识别到列存在
-            #（其 `_semi_class_mask` 有 v43.148 三层兜底，不靠该列也筛得出来）
-            if "半成品重分类" not in sub.columns:
-                sub["半成品重分类"] = ""
-
-            # --- v43.334：DashboardShell + PosLossContent 组合（与负损看板统一外壳）---
-            content = PosLossContent(self.mw)
-            content.set_data(sub)
-
-            shell = DashboardShell(self.mw)
-            shell.set_title("正损(超投)看板")
-            # 第二期：筛选控件由内容组件交给外壳摆放（常驻条 + 抽屉两组 + 操作条），
-            # 必须在 set_content 之前挂上，否则外壳拿不到控件位置
-            content.attach_shell(shell)
-            shell.set_content(content)
-            shell.set_status("已加载正损数据 · 共 {} 条记录".format(len(sub)))
-
-            # v43.340：非模态多开，三个看板可同时对照（取数/口径零改动）
-            self._present_board(
-                "pos_loss",
-                "正损(超投).看板 - ZPP011 %s" % VERSION_HISTORY[0]['version'],
-                shell, content=content)
+            self._assemble_shell_board(
+                "pos_loss", "正损(超投).看板", "正损(超投)看板",
+                PosLossContent, "正损", sub)
         except Exception as e:
             QMessageBox.critical(self.mw, "错误", f"打开正损看板失败: {e}")
 

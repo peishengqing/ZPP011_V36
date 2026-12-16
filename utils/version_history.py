@@ -14,6 +14,36 @@ AUTHOR = "裴盛清"
 # 版本列表：最新版本在索引 0
 VERSION_HISTORY = [
         {
+            "version": "v44.53",
+            "date": "2026-12-16",
+            "features": (
+                "工程治理收尾（死模块归档 + 看板入口去重），均不改业务口径。\n"
+                "【①死模块归档】4 个零功能引用模块移出仓库、本地保留在 _archive/：\n"
+                "utils/data_inspection.py（137 行，全仓库零引用）、gui_pyside6/services/\n"
+                "undo_redo_service.py 与 smart_search_service.py（各约 180 行，仅有自身\n"
+                "模块级单例、无任何调用方）、core/scheduled_report.py（159 行，\n"
+                "ScheduledReportScheduler 无实例化点）。核实链：全仓库 import 引用 +\n"
+                "tests/ 引用 + importlib/getattr 动态引用 + __init__.py 再导出 +\n"
+                "config 启用项，五项全空才归档；主窗口链 import 冒烟通过。\n"
+                "【②看板入口去重】dashboard_controller 的 _show_neg_loss_dashboard 与\n"
+                "_show_pos_loss_dashboard 原为 93% 相同的复制件（各约 50 行：取数 +\n"
+                "27 列白名单逐字一致 + DashboardShell 组装），抽两个公共方法收敛：\n"
+                "_prepare_board_sub(extra_cols) 取数裁列（未读看板同源白名单 +3 状态列，\n"
+                "一并复用）、_assemble_shell_board(board_key/window_title/shell_title/\n"
+                "content_cls/status_subject/sub) 统一组装顺序（attach_shell 必须在\n"
+                "set_content 之前，控件位置契约保留在注释里）。两方法各剩 try + 两次\n"
+                "调用，口径判定仍在各自 Content 类里（NegLossContent._core_mask /\n"
+                "PosLossContent._core_mask），零行为改动；_BOARD_CANDIDATES 收口为\n"
+                "类常量并同步更新文件头的白名单纪律注释（原注释「刻意不抽」的顾虑在\n"
+                "白名单逐字一致的三者间不成立，已在注释中说明边界）。\n"
+                "【③数据卫生（不进代码）】~/.zpp011_audit/ 10 份手工备份留最近 3 份，\n"
+                "删 7 份 9-19~11-7 旧备份（约 92MB）+ 9-6 的 _recovery_needed.flag\n"
+                "（全仓库零代码引用）。\n"
+                "【验证】py_compile + pyflakes + 主窗口/控制器 import 冒烟通过；\n"
+                "全量门禁（克隆叠放）EXIT=0。\n"
+            ),
+        },
+        {
             "version": "v44.52",
             "date": "2026-12-16",
             "features": (
