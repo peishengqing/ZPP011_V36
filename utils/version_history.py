@@ -14,6 +14,25 @@ AUTHOR = "裴盛清"
 # 版本列表：最新版本在索引 0
 VERSION_HISTORY = [
         {
+            "version": "v44.52",
+            "date": "2026-12-16",
+            "features": (
+                "工程健康小件（三件，均纯工程不影响业务逻辑）。\n"
+                "【①README 刷新】「当前版本」从 v44.10（2026-11-20）更新到 v44.51；\n"
+                "业务看板由 8 类改 9 类并补「自动包偏差看板」一行（绝对值>10kg 口径）；\n"
+                "近期版本摘录表补 v44.37/v44.39/v44.41/v44.42~v44.50/v44.51；开发与测试\n"
+                "一节补 v44.41 起测试与门禁自动隔离用户目录的说明。\n"
+                "【②新增 .gitattributes】* text=auto（文本入库归一 LF、签出仍按平台\n"
+                "core.autocrlf），防止协作者关掉 autocrlf 后 CRLF 混进提交；bat/cmd/ps1\n"
+                "保持 CRLF，png/jpg/ico/db 声明二进制。注意未用 eol=lf——仓库 blob 本就是\n"
+                "LF、工作树 351 个 .py 是 CRLF（autocrlf=true 转换），强制 eol=lf 会让\n"
+                "这些文件全部显示为已修改（phantom diff）。\n"
+                "【③.gitignore】config/ui_state.json（运行时 UI 状态，last_viewed_factory\n"
+                "等，每台机器不同）加入忽略，git status 不再一直挂着它。\n"
+                "【验证】git status 无 phantom diff（仅预期三个文件变动）。\n"
+            ),
+        },
+        {
             "version": "v44.51",
             "date": "2026-12-14",
             "features": (

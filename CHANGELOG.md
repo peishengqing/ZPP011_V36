@@ -4,6 +4,16 @@
 
 ---
 
+## v44.52 — 工程健康小件：README 刷新 + .gitattributes + 忽略运行时 UI 状态
+
+**发布日期：2026-12-16**
+
+- **① README 刷新**：「当前版本」从 `v44.10`（2026-11-20）更新到 `v44.51`；业务看板由 8 类改 9 类，第 7 节看板表补「自动包偏差看板」一行（偏差数量绝对值 > 10kg 口径，v44.42 起）；「近期版本摘录」表补 v44.37 / v44.39 / v44.41 / v44.42~v44.50 / v44.51；「开发与测试」一节补上 v44.41 起测试与门禁自动把用户目录重定向到临时沙箱的说明。
+- **② 新增 `.gitattributes`**：`* text=auto`（文本入库归一 LF、签出仍按平台 `core.autocrlf`），防止协作者关掉 autocrlf 后 CRLF 混进提交；`*.bat`/`*.cmd`/`*.ps1` 保持 CRLF，`png`/`jpg`/`ico`/`db` 声明二进制。**刻意没用 `eol=lf`**：仓库 blob 本就是 LF、工作树 351 个 `.py` 是 CRLF（`autocrlf=true` 转换），强制 `eol=lf` 会让这些文件在 `git status` 里全部显示为已修改（phantom diff）。加完后 `git status` 验证无 phantom diff。
+- **③ `.gitignore`**：`config/ui_state.json`（运行时 UI 状态：`last_viewed_factory` 等，每台机器不同）加入忽略，`git status` 不再一直挂着它。
+
+---
+
 ## v44.51 — 工程治理：静默吞错留痕 + pyflakes 还债 + 修复版本史
 
 **发布日期：2026-12-14**

@@ -1,0 +1,14 @@
+# 文本文件统一按 LF 入库（签出时由 core.autocrlf 按平台转 CRLF）。
+# 显式声明，防止协作者关掉 autocrlf 后 CRLF 混进提交。
+* text=auto
+
+# Windows 脚本保持 CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# 明确二进制（text=auto 本可自动识别，显式声明更稳）
+*.png binary
+*.jpg binary
+*.ico binary
+*.db binary

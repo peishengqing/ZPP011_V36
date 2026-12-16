@@ -47,6 +47,9 @@ build/
 # SAP pull secrets (含生产凭证，切勿提交)
 tools/sap_pull_secret.json
 
+# 运行时 UI 状态（last_viewed_factory 等，每台机器不同，不入库）
+config/ui_state.json
+
 # WorkBuddy workspace internals (会话级 memory / 配置，本地管理不入库)
 .workbuddy/
 
