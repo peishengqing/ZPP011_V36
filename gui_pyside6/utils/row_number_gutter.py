@@ -22,13 +22,28 @@ from PySide6.QtWidgets import QHeaderView
 from gui_pyside6.themes.tokens import SIZE_PX
 
 
-def enable_row_numbers(view, width=None):
+def enable_row_numbers(view, width=None, crosshair=True):
     """点亮视图最左边的行号栏，返回该垂直表头（便于链式/断言）。
 
     幂等：重复调用只会把同一组属性再设一遍，可安全放在每次重建模型的地方。
     道宽默认 56px（容纳 4 位数行号），Interactive 模式允许用户拖拽调宽。
+
+    v44.56：行号道改用 ``CrosshairVHeader``，并接上单元格十字准星——点中某格时
+    该行号上叠一条准星带，配合列头准星一起让人一眼看清「哪一行」。``crosshair=False``
+    可退回原生 QHeaderView（不叠准星、不接线），供个别场景关闭。
     """
-    vh = view.verticalHeader()
+    from gui_pyside6.widgets.cell_crosshair import CrosshairVHeader, attach_crosshair
+    cur = view.verticalHeader()
+    reuse = crosshair and isinstance(cur, CrosshairVHeader)
+    row_h = None
+    if reuse:
+        vh = cur
+    else:
+        # 换新表头前，先记下原表头的 defaultSectionSize（行高）：各看板靠它设 28/36 的行高，
+        # 换掉的 CrosshairVHeader 默认行高是 30，不搬会把行高静默改掉。
+        row_h = cur.defaultSectionSize()
+        vh = CrosshairVHeader(view)
+        view.setVerticalHeader(vh)
     vh.setVisible(True)
     default_w = width if width is not None else SIZE_PX.get("rowNumberLane", 56)
     vh.setFixedWidth(default_w)
@@ -37,4 +52,9 @@ def enable_row_numbers(view, width=None):
     vh.setSectionResizeMode(QHeaderView.Interactive)
     # 点行号不给整节区刷蓝色高亮——行号是刻度，不是按钮
     vh.setHighlightSections(False)
+    if row_h is not None:
+        # 搬到新表头之后再设，Interactive 模式下会铺到所有行（即行高）；幂等复用不重设。
+        vh.setDefaultSectionSize(row_h)
+    if crosshair:
+        attach_crosshair(view)
     return vh

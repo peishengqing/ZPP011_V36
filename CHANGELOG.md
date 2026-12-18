@@ -4,6 +4,18 @@
 
 ---
 
+## v44.56 — 单元格十字准星（表头 + 行号高亮）
+
+**发布日期：2026-12-18**
+
+- **① 现象**：裴哥 2026-12-18（替代料看板）反馈「点了个格子却不知它是哪一列、还容易看错行」。选定样式＝**表头 + 行号十字高亮**（沿用表格软件老习惯的十字准星）：当前格所在列的列头、所在行的行号道各画一条随当前格移动的半透明主色准星带。不新增任何列、不改单元格级选中（仍 `SelectItems`），只在表头 / 行号道两层叠加，零回归风险。
+- **② 收口三处、不逐看板接**：列头准星画在 `SortBadgeHeader`（主表与全部看板共用），`set_crosshair_section` + `paintEvent` 叠一条准星带（画在排序角标 / 漏斗之下）；行号准星画在新 `CrosshairVHeader`（`enable_row_numbers` 装到看板垂直表头），`set_crosshair_row` + `paintEvent` 叠带并重描被盖住的行号；驱动接 `selectionModel().currentChanged`（本 PySide6 构建 view 层 `currentChanged` / `cellEntered` 等接不上，`selectionModel` 稳），由表头 `setModel` 钩子在模型挂上时自疗接线（看板 `enable_row_numbers` 先于 `setModel`），另挂 viewport 事件过滤器兜底（延迟一拍现读 `currentIndex`）。`enable_row_numbers` 是所有看板行号栏唯一真源，装上即全看板生效；主表走 `RowCheckHeader`，在 `main_table` 显式接一次。
+- **③ 行高保护**：`enable_row_numbers` 换新表头会丢掉原垂直表头的 `defaultSectionSize`（各看板靠它设 28/36 行高），现换新头前记下、换后搬回，行号道不改行高（`test_row_number_gutter` 行高例回归）。
+- **回归**：`tests/unit/test_cell_crosshair.py` 新增 5 例（装表头+幂等、准星随当前格走、失效清零、容错普通表头、同值不重画）。
+- **验证**：`py_compile` + `pyflakes` 通过；`test_cell_crosshair` 5/5、`test_row_number_gutter` 全绿；全量门禁 EXIT=0。
+
+---
+
 ## v44.55 — 文件夹监控自动加载修复 + ARC-003 收口
 
 **发布日期：2026-12-18**

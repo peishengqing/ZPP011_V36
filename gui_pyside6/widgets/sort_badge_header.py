@@ -19,6 +19,7 @@ from PySide6.QtCore import Qt, QRect, QPoint, QModelIndex, QPersistentModelIndex
 from PySide6.QtGui import QPainter, QColor, QPen, QPolygon, QFont, QFontMetrics
 from PySide6.QtWidgets import QHeaderView, QWidget
 from gui_pyside6.utils.click_debug import click_log
+from utils.theme_manager import Thm
 
 
 class SortBadgeHeader(QHeaderView):
@@ -36,6 +37,7 @@ class SortBadgeHeader(QHeaderView):
         self._ctrl_held = False  # mousePressEvent 捕获 Ctrl 修饰符，供点击路由可靠读取
         self._on_funnel_clicked = None  # 注入：点击漏斗图标回调（直接打开该列筛选）
         self._funnel_rects = {}  # logical_index -> QRect（漏斗命中区域，供 mouseRelease 判定）
+        self._xh_col = -1  # v44.56 准星：当前格所在列（-1=无），随 cellCurrentChanged 更新
 
     def update(self, *args):
         """修复 v43.328：恢复被 QAbstractItemView 遮蔽的 QWidget.update() 无参重载。
@@ -68,6 +70,36 @@ class SortBadgeHeader(QHeaderView):
     def set_funnel_clicked(self, handler):
         """注入“点击漏斗图标”回调：handler(logical_index)。未注入时漏斗仅作视觉提示。"""
         self._on_funnel_clicked = handler
+
+    def set_crosshair_section(self, col):
+        """v44.56 准星：高亮当前格所在列的列头（col=-1 清除）。与排序角标/漏斗共用
+        同一套 viewport 绘制，变化才刷（避免每格都全量重画）。"""
+        if col != self._xh_col:
+            self._xh_col = col
+            self.update()
+
+    def _paint_crosshair_band(self, painter, ox, oy, col, count):
+        """在 col 列的列头上叠一条准星带：半透明主色铺满 + 顶/侧强调边（viewport 坐标）。"""
+        if col < 0 or col >= count:
+            return
+        x = self.sectionViewportPosition(col) - ox
+        w = self.sectionSize(col)
+        h = self.height()
+        if w <= 0:
+            return
+        accent = QColor(Thm.color("primary"))
+        band = QColor(accent)
+        band.setAlpha(38)
+        painter.fillRect(x, 0, w, h, band)
+        edge = QColor(accent)
+        edge.setAlpha(160)
+        painter.setPen(QPen(edge, 2))
+        painter.drawLine(x, 0, x + w, 0)
+        side = QColor(accent)
+        side.setAlpha(90)
+        painter.setPen(QPen(side, 1))
+        painter.drawLine(x, 0, x, h)
+        painter.drawLine(x + w, 0, x + w, h)
 
     def _funnel_badge_rect(self, col):
         """按需计算某已筛选列的漏斗角标矩形（与 paintEvent 的绘制布局完全一致）。
@@ -119,6 +151,14 @@ class SortBadgeHeader(QHeaderView):
         # SortBadgeHeader 统一受益，无需在 dialog 的 set_data 里逐个补救。
         super().setModel(model)
         self.setSectionsClickable(True)
+        # v44.56 准星自疗：模型刚挂上 → selectionModel 此刻才存在，接上准星驱动。
+        # 本表头是主表/看板共用的水平表头；看板 enable_row_numbers 先于 setModel，
+        # 若不在此接，attach_crosshair 当时 selectionModel 为 None 会漏接。
+        try:
+            from gui_pyside6.widgets.cell_crosshair import _wire_view
+            _wire_view(self.parent())
+        except Exception:
+            pass
 
     def mousePressEvent(self, event):
         # 鼠标按下时捕获修饰符：QApplication.keyboardModifiers() 在 sectionClicked handler
@@ -163,7 +203,7 @@ class SortBadgeHeader(QHeaderView):
         super().paintEvent(event)  # 先画原生表头（外观完全保持）
         cols = self._get_sort_columns()
         fcols = self._get_filtered_columns()
-        if not cols and not fcols:
+        if not cols and not fcols and self._xh_col < 0:
             return
         count = self.count()
         # 修复（2026-10-02，真机探针实测）：Qt6 的 QHeaderView 是 QAbstractScrollArea，
@@ -178,6 +218,9 @@ class SortBadgeHeader(QHeaderView):
         ox, oy = vp.pos().x(), vp.pos().y()
         try:
             painter.setRenderHint(QPainter.Antialiasing)
+            # 准星条（画在角标/漏斗之下，作该列背景强调；不遮挡排序角标/漏斗）
+            if self._xh_col >= 0:
+                self._paint_crosshair_band(painter, ox, oy, self._xh_col, count)
             # 多级排序角标：层级数字 + 升降箭头，方向明示（蓝=升/橙=降）
             for level, (col, asc) in enumerate(cols, start=1):
                 if col <= 0 or col >= count:

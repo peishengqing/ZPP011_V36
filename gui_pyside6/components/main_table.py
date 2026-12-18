@@ -149,6 +149,11 @@ class MainTableComponent(QObject):
         # PySide6 6.6.3 的 setCornerWidget 只会把控件放右下角（滚动条交叉处），
         # 左上角这块交叉区由 MainTableView 自己摆位。
         self.table_view.set_corner_widget(self.corner_check)
+        # v44.56：主表列头准星——点中某格时高亮其列头（水平表头 SortBadgeHeader 与
+        # 主窗口共用），行号道本就显示序号，二者合起来即「哪一列 / 哪一行」十字准星。
+        # 幂等：enable_row_numbers 不接主表（主表走 RowCheckHeader），故这里显式接一次。
+        from gui_pyside6.widgets.cell_crosshair import attach_crosshair
+        attach_crosshair(self.table_view)
 
         # v43.351 第五期G2：设计稿最后一列 74px 的 .rowact —— 划过哪一行，哪一行右端
         # 露出「审核/更多」两颗 22px 小按钮。同样不加真列（理由见 row_action_lane 文档：
