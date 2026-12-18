@@ -374,58 +374,95 @@ class ExportController(QObject):
         self.export_full_analysis_background(save_path, analysis_params, cache_path, parent_widget)
 
     def export_full_analysis_background(self, save_path, analysis_params, cache_path, parent_widget):
-        """后台线程重新分析生成完整报告，完成后弹窗通知；界面不锁。"""
-        from analysis.analyzer import do_analysis_v2
-        from PySide6.QtWidgets import QApplication
+        """后台线程重新分析生成完整报告，完成后弹窗通知；界面不锁。
+
+        v44.54：接上 _FullReportWorker（此前在 UI 线程同步跑 do_analysis_v2，
+        只靠 processEvents 维持重绘——大文件时界面明显卡顿，取消也只在
+        processEvents 间隙才生效）。现在分析跑在独立 QThread，进度/完成/失败
+        都走信号回主线程；期间置 _heavy_busy，防止与再次分析并发抢 GIL。
+        口径差异：净偏差开关改读配置（get_net_offset_enabled，默认开），
+        与主分析一致；原先这里硬编码 True，关掉开关后重导出会不一致。
+        """
+        from gui_pyside6.workers.report_workers import _FullReportWorker
+
+        mw = getattr(self, 'parent', None)
+        if mw is not None:
+            mw._heavy_busy = True
 
         progress_dlg = QProgressDialog("正在后台生成完整报告...", "取消", 0, 100, parent_widget)
         progress_dlg.setWindowTitle("导出中")
         progress_dlg.setWindowModality(Qt.NonModal)  # 不锁界面，可继续操作主表
         progress_dlg.setMinimumDuration(0)
+        progress_dlg.setAutoClose(False)  # 100% 时不自动关，等结果信号再关
+        progress_dlg.setAutoReset(False)
         progress_dlg.show()
 
-        # TODO: 这里需要创建一个后台工作线程，复用 _FullReportWorker
-        # 为简化迁移，直接调用 do_analysis_v2 阻塞执行（不完美但可用）
-        try:
-            do_analysis_v2(
-                input_file=analysis_params['input_file'],
-                output_dir=None,
-                alt_pairs=analysis_params['alt_pairs'],
-                progress_callback=lambda step_idx, step_name, percent: (
-                    progress_dlg.setValue(percent),
-                    progress_dlg.setLabelText(f"{step_name} ({percent}%)"),
-                    QApplication.processEvents(),
-                )[0],
-                cancel_check=lambda *args: (QApplication.processEvents(), progress_dlg.wasCanceled())[1],
-                start_date=analysis_params.get('start_date'),
-                end_date=analysis_params.get('end_date'),
-                material_search=analysis_params.get('material_search'),
-                output_path=save_path,
-                enable_net_offset=True,
-                return_dataframe=False,
-                dyn_thresh=analysis_params.get('dyn_thresh'),
-            )
+        worker = _FullReportWorker(
+            input_file=analysis_params['input_file'],
+            alt_pairs=analysis_params['alt_pairs'],
+            start_date=analysis_params.get('start_date'),
+            end_date=analysis_params.get('end_date'),
+            material_search=analysis_params.get('material_search'),
+            output_path=save_path,
+            dyn_thresh=analysis_params.get('dyn_thresh'),
+            parent=parent_widget,
+        )
+        # 引用挂在 self 上防止线程对象被 GC；同时挂到 MainWindow 的同名属性上——
+        # closeEvent 的收尾循环按 mw._full_report_worker 查找并 cancel/wait，
+        # 这是 v42.26 定下的契约（否则导出中关窗会「QThread 运行中被销毁」崩溃）
+        self._full_report_worker = worker
+        if mw is not None:
+            mw._full_report_worker = worker
+        state = {"done": False}
+
+        def _on_progress(percent, step_name):
+            progress_dlg.setValue(percent)
+            progress_dlg.setLabelText(f"{step_name} ({percent}%)")
+
+        def _on_cancel_clicked():
+            # 结果信号关闭对话框时也会触发 canceled（QProgressDialog.closeEvent
+            # 内部会调 cancel），用 done 标志吞掉，避免误报「正在取消」
+            if state["done"]:
+                return
+            progress_dlg.setLabelText("正在取消…")
+            worker.request_cancel()
+
+        def _on_ok(_path):
+            state["done"] = True
             progress_dlg.setValue(100)
             progress_dlg.close()
-
-            # 回存缓存
-            if cache_path and not os.path.exists(cache_path):
-                try:
-                    shutil.copy2(save_path, cache_path)
-                except Exception:
-                    pass
-
             self.on_full_report_done(save_path, cache_path, parent_widget)
-        except Exception as e:
-            traceback.print_exc()
+
+        def _on_failed(msg):
+            state["done"] = True
             progress_dlg.close()
+            if msg == "已取消":
+                self.log_message.emit("完整报告导出已取消", "warning")
+                return
             message_box.error(parent_widget, "完整报告没能导出",
-                              "表里的数据没有改动，可以重新导出一次。", exc=e)
-            self.log_message.emit(f"导出完整报告失败: {e}", "error")
+                              "表里的数据没有改动，可以重新导出一次。", detail=msg)
+            self.log_message.emit(f"导出完整报告失败: {msg}", "error")
+
+        def _on_thread_done():
+            # finished 在 run() 返回后必发（成功/失败/取消都走这里），
+            # 是 _heavy_busy 复位最可靠的时机
+            if mw is not None:
+                mw._heavy_busy = False
+                mw._full_report_worker = None
+            self._full_report_worker = None
+            worker.deleteLater()
+
+        progress_dlg.canceled.connect(_on_cancel_clicked)
+        worker.progress.connect(_on_progress)
+        worker.finished_ok.connect(_on_ok)
+        worker.failed.connect(_on_failed)
+        worker.finished.connect(_on_thread_done)
+        worker.start()
 
     def on_full_report_done(self, save_path, cache_path, parent_widget):
         """后台生成完成：回存缓存 + 弹窗通知（不锁界面）"""
-        # TODO: 这里需要从 parent 中获取 heavy_busy 标志并设置
+        # _heavy_busy 由 export_full_analysis_background 在开工时置位，
+        # 无论成功/失败/取消都在这里或失败分支复位
         parent = getattr(self, 'parent', None)
         if parent:
             parent._heavy_busy = False

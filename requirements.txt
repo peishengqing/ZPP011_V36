@@ -1,6 +1,10 @@
+# 运行依赖
+# 版本下限按 2026-12 本机实测环境（Python 3.11.9）；pandas 上限锁 4.0：
+# pandas 3.0 已经改过 DataFrame 迭代语义（迭代 yield 列名而非行）与 astype(errors)
+# 签名，v44.42/v44.50 各踩过一次；大版本升级前须先跑全量门禁再放开上限。
 PySide6>=6.5
-pandas>=2.0
-numpy>=1.21.0
+pandas>=2.0,<4
+numpy>=1.26.0
 openpyxl>=3.0.0
 python-pptx>=0.6.21
 matplotlib>=3.5

@@ -49,12 +49,9 @@ EMOJI_RE = re.compile(
     "[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE00-\uFE0F\u200D]")
 
 #: 还没套尺寸档的弹窗白名单（只许缩短，不许变长）
-APPLY_TODO = {
-    # 待删副本：无活跃调用方，删文件时这一项自然消失
-    "neg_loss_dashboard_dialog.py",
-    "pos_loss_dashboard_dialog.py",
-    "semi_dashboard_dialog.py",
-}
+#: v44.54：原先列的三个「待删副本」（neg_loss/pos_loss/semi_dashboard_dialog.py）
+#: 文件已删除，白名单清空——现在所有 QDialog/QWizard 都必须套尺寸档。
+APPLY_TODO = set()
 
 #: 已经完全改用 message_box 模板的文件（门禁 6：这些文件里 QMessageBox 必须为 0）
 MIGRATED = [

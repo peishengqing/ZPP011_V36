@@ -3,7 +3,7 @@
 > 云南达利食品集团 · 生产物料耗用偏差分析与审核平台。
 > 基于 PySide6 的 Windows 桌面应用：一键导入生产订单耗用明细，自动完成替代料净偏差抵消、偏差分档预警、异常识别、原因归类与 24 张分析报表输出；内置 9 类业务看板、规则中心自动隔离、已读/审核/隔离状态持久化。
 
-**当前版本** v44.51（2026-12-14） · **技术栈** Python 3.13 · PySide6 · pandas · SQLite(WAL) · openpyxl
+**当前版本** v44.51（2026-12-14） · **技术栈** Python 3.11+ · PySide6 · pandas（<4） · SQLite(WAL) · openpyxl
 
 ---
 
@@ -57,7 +57,7 @@ ZPP011 面向食品生产的**「定额 vs 实际」物料耗用偏差分析**�
 ## 3. 快速开始
 
 ### 3.1 环境要求（源码运行）
-- Windows 10/11，Python 3.13
+- Windows 10/11，Python 3.11+（本机实测 3.11.9；`pyproject.toml` 下限 3.10）
 - 依赖：PySide6、pandas、numpy、openpyxl、matplotlib、pytest（开发）
 
 ```bash

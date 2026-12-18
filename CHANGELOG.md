@@ -4,6 +4,19 @@
 
 ---
 
+## v44.54 — 完整报告后台导出接线 + 依赖声明纠偏
+
+**发布日期：2026-12-18**
+
+- **① 完整报告导出真正后台化**：`export_controller.export_full_analysis_background` 此前把 `do_analysis_v2` 直接在 UI 线程同步跑、只靠 `processEvents` 维持重绘（大文件时界面明显卡顿，取消也只在 `processEvents` 间隙才生效），而同仓库 `gui_pyside6/workers/report_workers.py` 的 `_FullReportWorker` 早就写好却**零使用**。现接上：分析跑在独立 `QThread`，`progress`/`finished_ok`/`failed` 走信号回主线程；取消按钮接 `request_cancel`（协作式取消）；开工置 `_heavy_busy`、线程 `finished`（成功/失败/取消都发）时复位，防与再次分析并发抢 GIL；对话框 `setAutoClose/AutoReset(False)` 避免 100% 先自动关闭；`QProgressDialog.closeEvent` 会内部触发 `canceled`，用 `done` 标志吞掉结果关闭时的误报。
+- **口径差异一处**：净偏差开关从硬编码 `True` 改读 `get_net_offset_enabled()`（默认开），与主分析一致——关掉开关后重导出的报告不再与主分析口径不一致。
+- **② 回归**：`tests/unit/test_export_full_background.py` 新增 3 例（假 worker 替真线程）：成功路径（worker 参数、完成后回调 `on_full_report_done`、`_heavy_busy` 复位、引用释放）、取消路径（只记 warning 不弹错误框）、失败路径（错误框带 detail + 日志 error）。
+- **③ 测试白名单清空**：`test_dialog_chrome_phase3` 的 `APPLY_TODO` 原列的三个「待删副本」弹窗文件早已删除，清空白名单。
+- **④ 依赖声明纠偏**：`requirements.txt` / `tests/requirements-test.txt`：pandas 加上限 `<4`（3.0 改过 DataFrame 迭代语义与 `astype(errors)` 签名，v44.42/v44.50 各踩过一次）；numpy 下限 1.21→1.26（pandas 3 要求）；README 的 Python 3.13 改为 3.11+（本机实测 3.11.9，pyproject 下限 3.10）。
+- **验证**：`py_compile` + `pyflakes` 通过；新测试 3/3；全量门禁（克隆叠放）EXIT=0。
+
+---
+
 ## v44.53 — 工程治理收尾：死模块归档 + 看板入口去重
 
 **发布日期：2026-12-16**

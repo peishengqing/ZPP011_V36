@@ -1,6 +1,7 @@
 pytest>=7.4.0
 pytest-cov>=4.1.0
 pytest-mock>=3.11.0
-pandas>=2.0.0
-numpy>=1.24.0
+# 与 requirements.txt 同口径：pandas 3.0 改过迭代/astype 语义，大版本先跑门禁再放开
+pandas>=2.0.0,<4
+numpy>=1.26.0
 openpyxl>=3.1.0
