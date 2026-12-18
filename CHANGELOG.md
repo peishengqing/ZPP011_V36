@@ -4,6 +4,19 @@
 
 ---
 
+## v44.55 — 文件夹监控自动加载修复 + ARC-003 收口
+
+**发布日期：2026-12-18**
+
+- **① 根因：基线策略把「新导出」当「已处理」**：`_seed_monitor_baseline` 此前每次启动都无条件把监控目录里**最新**文件登记为已加载，且「已加载」指纹只在内存、不落盘——结果是 2026-12-18 实测「08:48 导出、08:50 启动，什么都没加载」。现改为**跨会话指纹落盘**（`~/.zpp011_audit/monitor_state.json`，与 `last_import.json` 同目录约定，最多留 50 条按 mtime 去旧）：启动 `_load_monitor_state` 恢复，最新文件与上次会话处理过的相同 → 静默跳过；不同（新导出/重导出）→ 交给原有扫描逻辑按 5 秒延迟自动加载；首次运行（无落盘）仍按最新文件为基线，避免首次启动即触发一次分析。缺失/损坏一律按首次运行处理（不阻塞启动）。
+- **② ARC-003 收口：删掉 MainWindow/DataController 的同名监控副本**：拆分前迁到 `FileMonitorController` 后没清旧副本，`MainWindow`/`DataController` 各留一套 `_monitor_*`（`_monitor_dir` 还写错了、中间多了个空格），导致消费方（分析完成/失败路径、`view_manager`）读到的「自动」标记/回滚集合与扫描逻辑**不是同一份**。现全删，`MainWindow` 加 5 组**属性代理**统一指向控制器；构造时自建的死定时器（设了 `interval` 从没接 `timeout`，菜单开关启停的正是它）现接 `timeout→_scan_monitor_dir`，扫描统一由本控制器驱动。
+- **③ 失败回滚落盘**：`main_window` / `view_manager` 分析失败路径原来的 `_monitor_loaded/pending.discard` 改走控制器 `forget_fingerprint(key)`（撤销并落盘），否则失败文件会留在跨会话记忆里、重启后被当成「已处理」跳过。
+- **④ 数据目录热更新**：设置面板保存目录后调控制器 `refresh_monitor_dir()`（重取 `get_data_dir` + 清稳定性缓存），下个扫描周期即用新目录——旧行为弹窗承诺「下周期生效」实际要重启才生效；`select_input_file` 的默认目录也统一改走 `get_data_dir`（原硬编码带空格的错误路径）。
+- **回归**：`tests/unit/test_file_monitor_controller.py` 新增 4 例（落盘/恢复/失败回滚落盘/热更新重置缓存），现 14/14。
+- **验证**：`py_compile` + `pyflakes` 通过；file_monitor 测试 14/14；全量门禁（克隆叠放）EXIT=0。
+
+---
+
 ## v44.54 — 完整报告后台导出接线 + 依赖声明纠偏
 
 **发布日期：2026-12-18**

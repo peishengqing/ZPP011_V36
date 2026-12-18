@@ -164,8 +164,8 @@ class ViewManager:
             self.mw.progress_label.setText("监控加载失败")
             self.mw.main_table.reset_step_icons()
             if self.mw._monitor_current_key:
-                self.mw._monitor_loaded.discard(self.mw._monitor_current_key)
-                self.mw._monitor_pending.discard(self.mw._monitor_current_key)
+                # v44.55：撤销登记并落盘，避免失败文件被跨会话记忆当成「已处理」
+                self.mw.file_monitor_controller.forget_fingerprint(self.mw._monitor_current_key)
                 self.mw._monitor_current_key = None
             _fn = os.path.basename(self.mw.current_input_file or "新文件")
             if "被占用" in error_msg or "锁文件" in error_msg:

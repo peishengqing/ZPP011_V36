@@ -19,25 +19,17 @@ class DataController:
         self._cached_input_df = None
         self._cached_input_mtime = None
         self._current_input_file = None
-        self._monitor_dir = r"E:\ZPP011 导出文件原数据"
-        self._monitor_enabled = True
-        self._monitor_timer = None
-        self._monitor_last_size = {}
-        self._monitor_loaded = set()
-        self._monitor_pending = set()
-        self._monitor_current_key = None
-        self._monitor_auto_loading = False
-        self._monitor_delay_ms = 5000
-        self._monitor_busy_retry = 6
-        self._monitor_busy_interval = 3000
-        self._monitor_pending = set()
-        self._monitor_current_key = None
-        self._monitor_auto_loading = False
+        # v44.55：删除这里的历史遗留监控状态副本（ARC-003 拆分前迁走后没清掉，
+        # 且 _monitor_dir 还写错了——`E:\ZPP011 导出文件原数据` 中间多了个空格；
+        # 监控状态唯一真源是 file_monitor_controller）
         self._expired_q_cache = {}
         self._expired_q_notified = set()
 
-    def select_input_file(self, default_dir=r"E:\ZPP011 导出文件原数据"):
-        """选择输入文件"""
+    def select_input_file(self, default_dir=None):
+        """选择输入文件（v44.55：默认目录统一走 config.paths.get_data_dir）"""
+        if not default_dir:
+            from config.paths import get_data_dir
+            default_dir = get_data_dir()
         file_path, _ = QFileDialog.getOpenFileName(
             self.mw, "选择 SAP Excel 文件", default_dir, "Excel files (*.xlsx *.xls)"
         )

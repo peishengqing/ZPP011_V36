@@ -13,9 +13,16 @@ import 来源说明：原方法体依赖 main_window.py 顶部的 os / QTimer �
 本模块自行 import 同名对象，行为完全一致。
 """
 
+import json
+import logging
 import os
 from PySide6.QtCore import QTimer
 from config.paths import get_data_dir
+
+logger = logging.getLogger(__name__)
+
+#: 跨会话「已加载」记忆最多保留的指纹数（按文件 mtime 取最近 N 个）
+_MONITOR_STATE_MAX = 50
 
 
 class FileMonitorController:
@@ -28,6 +35,9 @@ class FileMonitorController:
         self._monitor_enabled = True
         self._monitor_timer = QTimer(self.mw)
         self._monitor_timer.setInterval(2000)  # 每 2 秒扫描一次
+        # v44.55：此前定时器创建了却没接 timeout（扫描实际靠 MainWindow 另一只
+        # 定时器），菜单开关启停的是这只死定时器。现统一由本控制器驱动。
+        self._monitor_timer.timeout.connect(self._scan_monitor_dir)
         self._monitor_last_size = {}  # path -> 上次文件大小
         self._monitor_loaded = set()  # (path, mtime, size) 已自动加载的文件指纹
         self._monitor_pending = set()  # (path, mtime, size) 已排队等待加载
@@ -36,6 +46,9 @@ class FileMonitorController:
         self._monitor_delay_ms = 5000  # 延迟加载毫秒数
         self._monitor_busy_retry = 6  # 重试次数
         self._monitor_busy_interval = 3000  # 重试间隔(ms)
+        # v44.55：已加载指纹跨会话落盘（与 last_import.json 同目录约定）
+        self._monitor_state_path = os.path.join(
+            os.path.expanduser("~"), ".zpp011_audit", "monitor_state.json")
 
     # ═══════════════ 工具方法 ═══════════════
 
@@ -71,11 +84,64 @@ class FileMonitorController:
             self._monitor_timer.stop()
             self.mw.log("⏹ 已停止监控文件夹", "info")
 
+    # ═══════════════ 跨会话「已加载」记忆（v44.55） ═══════════════
+
+    def _load_monitor_state(self):
+        """恢复上次会话登记过的文件指纹；缺失/损坏一律按首次运行处理（不阻塞启动）。"""
+        try:
+            with open(self._monitor_state_path, encoding="utf-8") as f:
+                data = json.load(f)
+            for path, mtime, size in data.get("loaded", []):
+                self._monitor_loaded.add(
+                    (os.path.normpath(str(path)), int(mtime), int(size)))
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            logger.debug("监控状态读取失败（按首次运行处理）: %s", e, exc_info=True)
+
+    def _save_monitor_state(self):
+        """把已加载指纹落盘（只留最近 _MONITOR_STATE_MAX 条，按文件 mtime）。失败不影响监控。"""
+        try:
+            os.makedirs(os.path.dirname(self._monitor_state_path), exist_ok=True)
+            items = sorted(self._monitor_loaded, key=lambda k: k[1], reverse=True)
+            with open(self._monitor_state_path, "w", encoding="utf-8") as f:
+                json.dump({"loaded": [list(k) for k in items[:_MONITOR_STATE_MAX]]},
+                          f, ensure_ascii=False)
+        except Exception as e:
+            logger.debug("监控状态落盘失败: %s", e, exc_info=True)
+
+    def forget_fingerprint(self, key):
+        """分析失败回滚：撤销登记并落盘，让下次扫描重新尝试该文件。
+
+        不落盘的话，失败的文件会留在跨会话记忆里，重启后被当成「已处理」跳过。
+        """
+        if key is None:
+            return
+        self._monitor_loaded.discard(key)
+        self._monitor_pending.discard(key)
+        self._save_monitor_state()
+
+    def refresh_monitor_dir(self):
+        """设置面板改了数据目录后调用：热更新监控目录并重置稳定性缓存。"""
+        self._monitor_dir = get_data_dir()
+        self._monitor_last_size = {}
+        self.mw.log(f"👁 监控目录已切换：{self._monitor_dir}", "info")
+
     # ═══════════════ 基线设置 ═══════════════
 
     def _seed_monitor_baseline(self):
-        """默认开启时调用：把当前目录里最新文件登记为基线，避免启动即触发一次分析，
-        之后只有比基线更新的导出文件才会被自动加载。"""
+        """启动时调用：恢复跨会话「已加载」记忆，作为监控基线。
+
+        v44.55：此前每次启动都把目录里最新文件无条件登记为已加载、且记忆只在
+        内存，结果「导出 → 启动程序」永远不自动加载（2026-12-18 实测：08:48
+        导出、08:50 启动，什么都没加载）。现在指纹落盘：最新文件与上次会话
+        处理过的相同 → 静默跳过；不同（新导出/重新导出）→ 交给扫描按原有
+        5 秒延迟自动加载。首次运行（无落盘状态）仍以最新文件为基线，避免
+        首次启动就触发一次分析。
+        """
+        self._load_monitor_state()
+        if self._monitor_loaded:
+            return
         d = self._monitor_dir
         if not os.path.isdir(d):
             return
@@ -99,6 +165,7 @@ class FileMonitorController:
             return
         self._monitor_last_size[fp] = st.st_size
         self._monitor_loaded.add((fp, int(st.st_mtime), st.st_size))
+        self._save_monitor_state()
 
     # ═══════════════ 已加载登记（v43.388） ═══════════════
 
@@ -116,6 +183,7 @@ class FileMonitorController:
             fp = os.path.normpath(fp)
             st = os.stat(fp)
             self._monitor_loaded.add((fp, int(st.st_mtime), st.st_size))
+            self._save_monitor_state()
         except Exception:
             pass
 
@@ -199,6 +267,7 @@ class FileMonitorController:
         # 文件可用 -> 正式加载（记录指纹 + 移除排队 + 标记为监控自动加载）
         self._monitor_pending.discard(key)
         self._monitor_loaded.add(key)
+        self._save_monitor_state()  # 跨会话记忆：重启后同一文件不再重复自动加载
         self._monitor_current_key = key
         self._monitor_auto_loading = True
         self._auto_load_from_monitor(fp)

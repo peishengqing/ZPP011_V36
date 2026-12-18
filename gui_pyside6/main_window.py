@@ -370,24 +370,15 @@ class MainWindow(QMainWindow):
         self.filter_panel.explain_requested.connect(self._open_filter_explainer)
 
         # 文件夹监控自动加载（SAP 导出半自动：监控目录有新 Excel 则自动加载）
-        self._monitor_dir = r"E:\ZPP011导出文件原数据"
-        self._monitor_enabled = True   # 默认开启
-        self._monitor_timer = QTimer(self)
-        self._monitor_timer.setInterval(2000)  # 每 2 秒扫描一次
-        self._monitor_timer.timeout.connect(self._scan_monitor_dir)
-        self._monitor_last_size = {}   # path -> 上次文件大小（用于判定文件写完）
-        self._monitor_loaded = set()   # (path, mtime, size) 已自动加载的文件指纹
-        self._monitor_pending = set()  # (path, mtime, size) 已排队等待加载（避免重复排队）
-        self._monitor_current_key = None  # 当前正在自动加载的文件指纹
-        self._monitor_auto_loading = False  # 是否正在由监控触发自动加载
+        # v44.55：监控状态统一由 file_monitor_controller 持有，MainWindow 不再留
+        # 同名副本（旧副本导致消费方读到的「自动」标记/回滚集合与扫描逻辑不是
+        # 同一份；菜单开关启停的也是没接 timeout 的死定时器）。见类尾属性代理。
         self._expired_q_cache = {}  # 隔离区失效复核缓存：uid -> 明细
         self._expired_q_notified = set()  # 本会话已弹窗告知过的失效 uid（避免重复打扰）
-        self._monitor_delay_ms = 5000  # 检测到新文件后延迟加载的毫秒数（等用户关闭自动打开的预览）
-        self._monitor_busy_retry = 6   # 文件仍被占用时的重试次数
-        self._monitor_busy_interval = 3000  # 被占用时每次重试间隔(ms)
-        # 默认开启：以当前目录最新文件为基线（不立即分析），只监控「新导出」的文件
+        # 默认开启：以「跨会话已加载记忆」为基线（上次处理过的文件不重复分析，
+        # 有新导出则启动后自动加载）
         self._seed_monitor_baseline()
-        self._monitor_timer.start()
+        self._toggle_folder_monitor(True)
 
         # UI 引用（必须在 _setup_connections 之前赋值）
         self.left_panel = self.left_panel_component.left_panel
@@ -1715,10 +1706,10 @@ class MainWindow(QMainWindow):
             self.start_btn.setEnabled(True)
             self.progress_label.setText("监控加载失败")
             self.main_table.reset_step_icons()
-            # 从已加载指纹中移除，让监控下次扫描继续尝试
+            # 从已加载指纹中移除并落盘（v44.55），让监控下次扫描继续尝试；
+            # 不落盘的话失败文件会被跨会话记忆当成「已处理」跳过
             if self._monitor_current_key:
-                self._monitor_loaded.discard(self._monitor_current_key)
-                self._monitor_pending.discard(self._monitor_current_key)
+                self.file_monitor_controller.forget_fingerprint(self._monitor_current_key)
                 self._monitor_current_key = None
             _fn = os.path.basename(self.current_input_file or "新文件")
             if "被占用" in error_msg or "锁文件" in error_msg:
@@ -2101,6 +2092,43 @@ class MainWindow(QMainWindow):
         """薄壳：文件系统接受规则（ARC-003 第十刀切出到 FileMonitorController）。
 """
         return self.file_monitor_controller._is_monitor_accepted_file(fname)
+
+    # ---- 文件监控状态属性代理（v44.55）----
+    # 扫描逻辑（FileMonitorController）与消费方（分析完成/失败路径、view_manager）
+    # 必须读写同一份状态；此前 MainWindow 自己还有一套同名副本，导致「自动」标记
+    # 恒为手动、失败回滚无效。以下属性把旧读写点全部代理到控制器。
+
+    @property
+    def _monitor_auto_loading(self):
+        return self.file_monitor_controller._monitor_auto_loading
+
+    @_monitor_auto_loading.setter
+    def _monitor_auto_loading(self, value):
+        self.file_monitor_controller._monitor_auto_loading = value
+
+    @property
+    def _monitor_current_key(self):
+        return self.file_monitor_controller._monitor_current_key
+
+    @_monitor_current_key.setter
+    def _monitor_current_key(self, value):
+        self.file_monitor_controller._monitor_current_key = value
+
+    @property
+    def _monitor_loaded(self):
+        return self.file_monitor_controller._monitor_loaded
+
+    @_monitor_loaded.setter
+    def _monitor_loaded(self, value):
+        self.file_monitor_controller._monitor_loaded = value
+
+    @property
+    def _monitor_pending(self):
+        return self.file_monitor_controller._monitor_pending
+
+    @_monitor_pending.setter
+    def _monitor_pending(self, value):
+        self.file_monitor_controller._monitor_pending = value
 
     def _toggle_folder_monitor(self, checked):
         """薄壳：文件夹监控开关（ARC-003 第十刀切出到 FileMonitorController）。

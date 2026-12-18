@@ -127,6 +127,11 @@ class SettingsDialog(QDialog):
             QMessageBox.critical(self, "保存失败", f"写入配置失败：{e}")
             return
         self._saved = True
+        # v44.55：监控控制器在构造时缓存了监控目录，这里热更新它——
+        # 否则弹窗承诺的「下个扫描周期即用新目录」实际要重启才生效
+        _ctrl = getattr(self.owner, "file_monitor_controller", None)
+        if _ctrl is not None:
+            _ctrl.refresh_monitor_dir()
         self.dir_edit.setText(get_data_dir())  # 回填规范化后的值
         self._refresh_status()
         # 提示：运行中的监控定时器下个扫描周期即采用新目录（无需重启）

@@ -7,6 +7,7 @@
 mark_file_loaded 登记指纹，同一版本静默跳过；文件重新导出（指纹变化）
 仍会照常触发自动加载。
 """
+import json
 import os
 import sys
 import time
@@ -51,6 +52,7 @@ def ctrl(qapp, tmp_path):
     mw = _FakeMW()
     c = FileMonitorController(mw)
     c._monitor_dir = str(tmp_path)      # 指向临时目录，绝不碰真实监控目录
+    c._monitor_state_path = str(tmp_path / "monitor_state.json")  # 跨会话记忆也隔离
     c._monitor_delay_ms = 0             # 立即触发加载尝试（无事件循环则不会真跑）
     return c
 
@@ -145,3 +147,97 @@ def test_lockfile_does_not_shadow_real_file(ctrl, tmp_path):
     assert any(k[0] == os.path.normpath(real) for k in ctrl._monitor_pending), \
         "正主文件应照常排队: %s" % ctrl._monitor_pending
     assert not any(os.path.basename(k[0]).startswith("~$") for k in ctrl._monitor_pending)
+
+
+# ═══════════ v44.55：跨会话「已加载」记忆（启动自动加载新导出） ═══════════
+
+def _state_loaded(ctrl):
+    with open(ctrl._monitor_state_path, encoding="utf-8") as f:
+        return json.load(f).get("loaded", [])
+
+
+def test_seed_first_run_marks_newest_as_baseline(ctrl, tmp_path):
+    """首次运行（无落盘状态）：最新文件登记为基线并落盘，避免启动即分析。"""
+    fp = _write_excel_like(tmp_path / "first.xlsx")
+    ctrl._seed_monitor_baseline()
+    assert _key(fp) in ctrl._monitor_loaded
+    assert [os.path.normpath(str(p)) for p, _m, _s in _state_loaded(ctrl)] == \
+        [os.path.normpath(fp)]
+
+
+def test_seed_with_persisted_state_queues_new_export(ctrl, tmp_path):
+    """核心回归（2026-12-18 实测事故）：导出新文件后启动程序 → 应自动加载。
+
+    修复前每次启动都把目录最新文件无条件登记为基线且记忆只在内存，
+    「导出 → 启动」永远不加载；修复后跨会话记忆里只有旧文件时，新导出的
+    最新文件必须进排队。"""
+    old = _write_excel_like(tmp_path / "old.xlsx")
+    os.utime(old, (time.time() - 100, time.time() - 100))
+    with open(ctrl._monitor_state_path, "w", encoding="utf-8") as f:
+        json.dump({"loaded": [list(_key(old))]}, f)   # 上次会话只处理过旧文件
+    new = _write_excel_like(tmp_path / "new.xlsx", size=200)
+    os.utime(new, (time.time(), time.time()))
+    ctrl._seed_monitor_baseline()
+    ctrl._scan_monitor_dir()   # 第 1 轮：建立 size 基线
+    ctrl._scan_monitor_dir()   # 第 2 轮：稳定 → 排队
+    assert any(k[0] == os.path.normpath(new) for k in ctrl._monitor_pending), \
+        "新导出文件应自动排队加载"
+    assert any("监控到新文件" in m for _lvl, m in ctrl.mw.logs)
+
+
+def test_seed_with_persisted_state_matching_newest_is_silent(ctrl, tmp_path):
+    """重启但目录里没有新导出：最新文件与记忆一致 → 静默，不重复分析。"""
+    fp = _write_excel_like(tmp_path / "same.xlsx")
+    ctrl.mark_file_loaded(fp)      # 落盘：模拟上次会话已处理
+    ctrl._monitor_loaded = set()
+    ctrl._monitor_last_size = {}
+    ctrl._seed_monitor_baseline()  # 恢复记忆
+    ctrl._scan_monitor_dir()
+    ctrl._scan_monitor_dir()
+    assert ctrl._monitor_pending == set()
+    assert not any("监控到新文件" in m for _lvl, m in ctrl.mw.logs)
+
+
+def test_forget_fingerprint_removes_and_persists(ctrl, tmp_path):
+    """分析失败回滚：撤销登记并落盘，重启后仍会重试该文件。"""
+    fp = _write_excel_like(tmp_path / "retry.xlsx")
+    ctrl.mark_file_loaded(fp)
+    ctrl.forget_fingerprint(_key(fp))
+    assert _key(fp) not in ctrl._monitor_loaded
+    assert _state_loaded(ctrl) == []
+    ctrl._monitor_loaded = set()
+    ctrl._load_monitor_state()
+    assert ctrl._monitor_loaded == set()
+
+
+def test_timer_connected_to_scan(qapp, tmp_path, monkeypatch):
+    """菜单开关启停的必须是真正驱动扫描的定时器（此前是没接 timeout 的死定时器）。
+
+    在构造前替换 _scan_monitor_dir，定时器启动后必须在事件循环里调到它。
+    """
+    calls = []
+    monkeypatch.setattr(FileMonitorController, "_scan_monitor_dir",
+                        lambda self: calls.append(1))
+    c = FileMonitorController(_FakeMW())
+    c._monitor_dir = str(tmp_path)
+    c._monitor_state_path = str(tmp_path / "monitor_state.json")
+    c._monitor_timer.setInterval(10)
+    c._monitor_timer.start()
+    deadline = time.time() + 3
+    while time.time() < deadline and not calls:
+        qapp.processEvents()
+        time.sleep(0.01)
+    c._monitor_timer.stop()
+    assert calls, "控制器定时器必须真正驱动 _scan_monitor_dir"
+
+
+def test_refresh_monitor_dir_picks_up_config(ctrl, tmp_path, monkeypatch):
+    """设置面板改数据目录后即时生效（此前控制器缓存旧目录，承诺即时生效实际要重启）。"""
+    new_dir = tmp_path / "newdir"
+    new_dir.mkdir()
+    monkeypatch.setattr(
+        "gui_pyside6.controllers.file_monitor_controller.get_data_dir",
+        lambda: str(new_dir))
+    ctrl.refresh_monitor_dir()
+    assert ctrl._monitor_dir == str(new_dir)
+    assert ctrl._monitor_last_size == {}
