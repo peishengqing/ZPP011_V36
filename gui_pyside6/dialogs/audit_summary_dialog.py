@@ -45,8 +45,8 @@ class AuditSummaryDialog(QDialog):
         lines = []
         lines.append(f"# 审核证据期间汇总（共 {stats['total']} 条报告）")
         lines.append("")
-        lines.append("> 说明：本汇总基于本地审核（规则引擎）产出的可解释证据。"
-                     "人工采纳率需待 F3 反馈闭环上线后提供。")
+        lines.append("> 说明：本汇总基于本地审核（规则引擎）产出的可解释证据；"
+                     "人工采纳率来自 F3 反馈（audit_feedback）。")
         lines.append("")
 
         lines.append("## 结论分布")
@@ -84,8 +84,17 @@ class AuditSummaryDialog(QDialog):
             lines.append("- （暂无需人工记录）")
         lines.append("")
 
-        lines.append("## 人工采纳率")
-        lines.append("- **F3 反馈闭环未上线**：采纳率 / 驳回原因分布暂不可得，待 F3 落地后补充。")
+        lines.append("## 人工反馈（F3 反馈闭环）")
+        fbs = ae.feedback_stats()
+        if fbs["total"]:
+            lines.append(f"- 反馈总数：{fbs['total']}（采纳 {fbs['accept']} / 驳回 {fbs['reject']}）")
+            lines.append(f"- 人工采纳率：{fbs['accept_rate']}%")
+            if fbs["reason_dist"]:
+                lines.append("- 驳回原因分布：")
+                for reason, n in fbs["reason_dist"].items():
+                    lines.append(f"  - {reason}：{n}")
+        else:
+            lines.append("- 暂无人工反馈（可在「审核证据卡」中采纳 / 驳回建议）。")
         lines.append("")
         lines.append("---")
         lines.append("")

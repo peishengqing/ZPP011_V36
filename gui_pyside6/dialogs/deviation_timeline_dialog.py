@@ -53,8 +53,8 @@ class DeviationTimelineDialog(QDialog):
         self._body.setOpenExternalLinks(False)
         layout.addWidget(self._body, 1)
 
-        # 底部：F3 占位 + 可追溯入口
-        self._foot = QLabel("⏳ 人工采纳/驳回：F3 反馈闭环待落地，此节点暂无数据。")
+        # 底部：人工反馈（F3，v44.58 起有数据）
+        self._foot = QLabel("")
         self._foot.setStyleSheet(f"QLabel{{color:{Thm.color('violet')};padding:2px;}}")
         layout.addWidget(self._foot)
 
@@ -79,6 +79,20 @@ class DeviationTimelineDialog(QDialog):
         tl = build_timeline(self.data_id)
         self._render_head(tl)
         self._render_body(tl)
+        self._render_feedback_footer(tl)
+
+    def _render_feedback_footer(self, tl):
+        """底部一行：人工采纳/驳回计数（F3 反馈闭环，数据来自 audit_feedback）。"""
+        events = tl.get("events") or []
+        fbs = [e for e in events if e.get("kind") == "feedback"]
+        acc = sum(1 for e in fbs if e.get("decision") == "accept")
+        rej = sum(1 for e in fbs if e.get("decision") == "reject")
+        if fbs:
+            self._foot.setText(
+                "人工反馈：已采纳 %d ｜ 已驳回 %d（可在「审核证据卡」继续采纳 / 驳回）"
+                % (acc, rej))
+        else:
+            self._foot.setText("尚未人工反馈（可在「审核证据卡」中采纳 / 驳回该行建议）")
 
     def _render_head(self, tl):
         st = tl.get("status") or {}

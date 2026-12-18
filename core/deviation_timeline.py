@@ -11,8 +11,8 @@
   - 每个事件带时间 + 类型 + 标题 + 明细，按时间升序（旧→新）排列。
   - 全部查询走 data_id 索引（deviation_history/audit_report/audit_evidence/
     audit_suggestion 四表均有 data_id 索引），单笔拉取不会全表扫描。
-  - 人工采纳/驳回节点依赖 F3 audit_feedback（本期未落地），先返回
-    feedback_available=False 占位，F3 落地后在事件流里追加 feedback 事件即可。
+  - 人工采纳/驳回节点来自 F3 audit_feedback：feedback_available=True，事件流里追加
+    kind="feedback" 节点（decision 字段标识 accept / reject）。
 """
 from typing import Dict, List, Optional
 
@@ -138,6 +138,28 @@ def _collect_suggestions(data_id: str, events: List[Dict]) -> None:
         })
 
 
+def _collect_feedback(data_id: str, events: List[Dict]) -> None:
+    """人工反馈（F3）：采纳 / 驳回归因或审核建议 + 原因。"""
+    try:
+        fbs = ae.get_feedback(data_id) or []
+    except Exception:
+        fbs = []
+    for fb in fbs:
+        decision = fb.get("decision") or ""
+        word = "采纳" if decision == ae.DECISION_ACCEPT else (
+            "驳回" if decision == ae.DECISION_REJECT else decision)
+        detail = f"原因：{fb.get('reason') or '—'}"
+        if fb.get("user"):
+            detail += f"　|　操作人：{fb['user']}"
+        events.append({
+            "time": _norm_time(fb.get("created_at")),
+            "kind": "feedback",
+            "title": f"人工{word}",
+            "detail": detail,
+            "decision": decision,
+        })
+
+
 # ---------------------------------------------------------------------------
 # 当前状态（快照 + 关账）
 # ---------------------------------------------------------------------------
@@ -174,15 +196,16 @@ def build_timeline(data_id: str) -> Dict:
 
     返回：{data_id, material_name, events, status, feedback_available}
       events: [{time, kind, title, detail, ...}] 按时间升序（旧→新），时间空者排最后。
-      kind ∈ {change, audit, suggestion}（F3 落地后追加 feedback）。
+      kind ∈ {change, audit, suggestion, feedback}。
       status: 当前快照 + 关账状态（pinned 到弹窗顶部，不进事件流）。
-      feedback_available: False=人工反馈节点待 F3 落地（弹窗底部显占位说明）。
+      feedback_available: True=F3 人工反馈节点已上线（来自 audit_feedback）。
     """
     data_id = str(data_id or "")
     events: List[Dict] = []
     _collect_changes(data_id, events)
     _collect_audits(data_id, events)
     _collect_suggestions(data_id, events)
+    _collect_feedback(data_id, events)
 
     # 时间升序（旧→新），时间空者排最后；同时间按 kind 稳定
     events.sort(key=lambda e: (_norm_time(e.get("time")) == "", _norm_time(e.get("time"))))
@@ -192,5 +215,5 @@ def build_timeline(data_id: str) -> Dict:
         "material_name": _material_name(data_id),
         "events": events,
         "status": _current_status(data_id),
-        "feedback_available": False,   # F3 audit_feedback 落地后改 True
+        "feedback_available": True,   # v44.58：F3 audit_feedback 已落地
     }

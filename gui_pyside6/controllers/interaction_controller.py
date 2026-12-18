@@ -202,14 +202,60 @@ class InteractionController:
         from gui_pyside6.utils.table_copy import copy_selected_cells
         copy_selected_cells(self.mw.table_view, self.mw.statusBar())
 
+    @staticmethod
+    def _render_wechat_fields(fields, r, df, date_val):
+        """按自定义字段配置逐字段渲染（label：值）—— v44.58 微信草稿格式配置。"""
+        def _get(*keys):
+            for k in keys:
+                if k in df.columns:
+                    v = r.get(k, '')
+                    if v is None:
+                        v = ''
+                    return str(v).strip()
+            return ''
+
+        out = []
+        for f in fields or []:
+            if not isinstance(f, dict):
+                continue
+            key = str(f.get("key") or "")
+            label = str(f.get("label") or key)
+            aliases = list(f.get("aliases") or [key])
+            val = date_val if key == "date" else _get(*aliases)
+            if val and key == "dev_rate" and not val.endswith("%"):
+                val = val + "%"
+            if val and key == "dev_amt" and not val.startswith("¥"):
+                val = "¥" + val
+            if not val and key == "remark":
+                val = "无"
+            if not val and not f.get("show_empty", True):
+                continue
+            out.append(f"{label}：{val}")
+        return out
+
     def _copy_wechat_draft(self, rows):
-        """将选中行整理成微信沟通草稿，复制到剪贴板"""
+        """将选中行整理成微信沟通草稿，复制到剪贴板。
+
+        v44.58：字段/顺序读 wechat_draft_config.json（工具 → 微信草稿格式…）。
+        默认字段未改动时沿用原排版（行为零变化），改过字段才按配置逐字段渲染。
+        """
         if not rows or self.mw.source_model is None:
             return
         df = self.mw.source_model.getDataFrame()
         if df is None or df.empty:
             return
-        lines = ["【偏差沟通】"]
+        # 草稿格式配置（读取失败一律回落默认，不影响复制）
+        cfg = {}
+        try:
+            from gui_pyside6.utils.wechat_draft_config import (
+                load_wechat_draft_config, is_default_fields,
+            )
+            cfg = load_wechat_draft_config() or {}
+            custom_fields = None if is_default_fields(cfg) else (cfg.get("fields") or None)
+        except Exception:  # noqa: BLE001 — 配置只是格式，不能拖垮复制
+            custom_fields = None
+        header = (cfg.get("header") if isinstance(cfg, dict) else None) or "偏差沟通"
+        lines = [f"【{header}】"]
         # v43.390：标题下一行加车间（取全部选中行的车间去重、按行序；多车间用「、」连接）
         workshops = []
         for row in rows:
@@ -245,6 +291,10 @@ class InteractionController:
                     date_val = f"{d[:4]}-{d[4:6]}-{d[6:]}"
                 else:
                     date_val = datetime.now().strftime("%Y-%m-%d")
+            if custom_fields:
+                lines.extend(self._render_wechat_fields(custom_fields, r, df, date_val))
+                lines.append("")
+                continue
             code = get_col('物料编码', '物料号', 'code', '组件物料号')
             name = get_col('物料名称', '物料描述', 'name', '组件物料描述')
             quota = get_col('定额', '标准用量')
@@ -265,6 +315,8 @@ class InteractionController:
             lines.append("")
         if len(rows) > 10:
             lines.append(f"... 共 {len(rows)} 条，仅显示前10条")
+        if isinstance(cfg, dict) and cfg.get("append_date"):
+            lines.append(f"日期：{datetime.now().strftime('%Y-%m-%d')}")
         lines.append("请核实处理，谢谢！")
         text = "\n".join(lines)
         QApplication.clipboard().setText(text)

@@ -102,7 +102,7 @@ def test_f_audit_evidence_attribution_timeline(linked_env):
     # 审核节点挂上证据链
     audit_ev = [e for e in tl["events"] if e["kind"] == "audit"][0]
     assert "rule_hit" in audit_ev["detail"]
-    assert tl["feedback_available"] is False  # F3 未落地占位
+    assert tl["feedback_available"] is True  # v44.58：F3 audit_feedback 已落地
 
 
 def test_c_scorecard_reads_same_db(linked_env):

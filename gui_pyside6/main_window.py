@@ -3585,6 +3585,21 @@ class MainWindow(QMainWindow):
         dialog = HealthCheckDialog(self)
         dialog.exec()
 
+    def _show_data_health(self):
+        """v44.58：导入前数据体检（analysis/data_health.py，只读，不触发分析）。"""
+        from gui_pyside6.dialogs.data_health_dialog import DataHealthDialog
+        DataHealthDialog(parent=self, main_window=self).exec()
+
+    def _show_change_summary_dialog(self):
+        """v44.58：月报关账 / 一键 PDF / 变更摘要独立弹窗（D2/D3/D4 入口）。"""
+        from gui_pyside6.dialogs.change_summary_dialog import ChangeSummaryDialog
+        ChangeSummaryDialog(main_window=self, parent=self).exec()
+
+    def _show_wechat_draft_config(self):
+        """v44.58：微信草稿格式配置窗（此前对话框零入口）。"""
+        from gui_pyside6.dialogs.wechat_draft_config_dialog import WechatDraftConfigDialog
+        WechatDraftConfigDialog(self).exec()
+
     def _show_unit_summary(self):
         if self.view_model.df is None or self.view_model.df.empty:
             QMessageBox.warning(self, "提示", "无数据")

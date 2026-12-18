@@ -4,6 +4,7 @@ ZPP011 微信草稿格式配置
 """
 import os
 import json
+import copy
 from PySide6.QtWidgets import QMessageBox
 
 CONFIG_FILE = os.path.join(os.path.expanduser("~"), "Documents", "ZPP011分析报告", "wechat_draft_config.json")
@@ -30,6 +31,39 @@ DEFAULT_CONFIG = {
     "header": "偏差沟通",
 }
 
+def _json_safe_config(config):
+    """去掉不可 JSON 序列化的字段（DEFAULT_FIELDS 里的 format_func 是可调用对象）。
+
+    v44.58：此前 json.dump(DEFAULT_CONFIG) 因 format_func 直接 TypeError，
+    「保存配置」必失败（对话框一直没入口所以没暴露）。
+    """
+    out = dict(config or {})
+    fields = []
+    for f in (config or {}).get("fields", []):
+        if not isinstance(f, dict):
+            continue
+        fields.append({k: v for k, v in f.items() if not callable(v)})
+    out["fields"] = fields
+    return out
+
+
+def field_signature(config):
+    """字段配置签名（key/顺序/label/别名/show_empty）—— 判断用户是否改过默认字段。"""
+    sig = []
+    for f in (config or {}).get("fields", []):
+        if not isinstance(f, dict):
+            continue
+        sig.append((str(f.get("key", "")), str(f.get("label", "")),
+                    tuple(str(a) for a in (f.get("aliases") or [])),
+                    bool(f.get("show_empty", True))))
+    return sig
+
+
+def is_default_fields(config):
+    """字段配置是否与默认一致（一致时草稿沿用原排版，行为零变化）。"""
+    return field_signature(config) == field_signature(DEFAULT_CONFIG)
+
+
 def load_wechat_draft_config():
     """加载配置，如果不存在则返回默认配置"""
     if os.path.exists(CONFIG_FILE):
@@ -38,18 +72,19 @@ def load_wechat_draft_config():
                 config = json.load(f)
             return config
         except Exception:
-            return DEFAULT_CONFIG.copy()
+            return copy.deepcopy(DEFAULT_CONFIG)
     else:
         # 尝试创建目录和默认文件
         _save_wechat_draft_config(DEFAULT_CONFIG)
-        return DEFAULT_CONFIG.copy()
+        return copy.deepcopy(DEFAULT_CONFIG)
+
 
 def _save_wechat_draft_config(config):
     """保存配置到文件"""
     os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
     try:
         with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
-            json.dump(config, f, indent=2, ensure_ascii=False)
+            json.dump(_json_safe_config(config), f, indent=2, ensure_ascii=False)
         return True
     except Exception:
         QMessageBox.critical(None, "错误", f"配置保存失败：{CONFIG_FILE}")

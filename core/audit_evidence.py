@@ -88,6 +88,19 @@ def ensure_audit_tables() -> None:
         ")")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_sugg_audit ON audit_suggestion(audit_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_sugg_data ON audit_suggestion(data_id)")
+    # F3 反馈闭环：人工对审核 / 归因建议的采纳 / 驳回（只追加，不改原审核表）
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS audit_feedback ("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " audit_id TEXT DEFAULT '',"
+        " data_id TEXT NOT NULL,"
+        " decision TEXT NOT NULL,"
+        " reason TEXT DEFAULT '',"
+        " user TEXT DEFAULT '',"
+        " created_at TEXT NOT NULL"
+        ")")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_fb_data ON audit_feedback(data_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_fb_audit ON audit_feedback(audit_id)")
     conn.commit()
     conn.close()
 
@@ -285,6 +298,92 @@ def get_pending_suggestions(limit: int = 500) -> List[Dict]:
             "precedent": latest["precedent"] if latest else [],
         })
     return out
+
+
+# ---------------------------------------------------------------------------
+# F3 反馈闭环：人工采纳 / 驳回
+# ---------------------------------------------------------------------------
+DECISION_ACCEPT = "accept"
+DECISION_REJECT = "reject"
+
+_DECISION_LABEL = {DECISION_ACCEPT: "采纳", DECISION_REJECT: "驳回"}
+
+
+def write_feedback(data_id: str, decision: str, reason: str = "",
+                   user: str = "", audit_id: str = "",
+                   created_at: Optional[str] = None) -> int:
+    """记录一次人工反馈（采纳 / 驳回审核或归因建议）。返回 feedback 行 id。
+
+    decision 只接受 DECISION_ACCEPT / DECISION_REJECT；只追加反馈行，
+    不改 audit_report / audit_suggestion 原表（F1/F2 铁律：只记录、不自动改数据）。
+    """
+    if decision not in _DECISION_LABEL:
+        raise ValueError("decision 必须是 %r 或 %r" % (DECISION_ACCEPT, DECISION_REJECT))
+    ensure_audit_tables()
+    now = created_at or datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    try:
+        cur = conn.execute(
+            "INSERT INTO audit_feedback (audit_id, data_id, decision, reason, user, created_at) "
+            "VALUES (?,?,?,?,?,?)",
+            (str(audit_id or ""), str(data_id), decision, reason or "",
+             user or "", now))
+        conn.commit()
+        return int(cur.lastrowid)
+    finally:
+        conn.close()
+
+
+def _row_to_feedback(r) -> Dict:
+    return {
+        "id": r[0], "audit_id": r[1], "data_id": r[2], "decision": r[3],
+        "reason": r[4], "user": r[5], "created_at": r[6],
+    }
+
+
+def get_feedback(data_id: str) -> List[Dict]:
+    """某 data_id 的人工反馈（按写入顺序，旧→新）。"""
+    conn = _connect()
+    rows = conn.execute(
+        "SELECT id, audit_id, data_id, decision, reason, user, created_at "
+        "FROM audit_feedback WHERE data_id=? ORDER BY id ASC",
+        (str(data_id),)).fetchall()
+    conn.close()
+    return [_row_to_feedback(r) for r in rows]
+
+
+def get_latest_feedback(data_id: str) -> Optional[Dict]:
+    """某 data_id 的最新一条人工反馈；没有返回 None。"""
+    rows = get_feedback(data_id)
+    return rows[-1] if rows else None
+
+
+def feedback_stats() -> Dict:
+    """F3 期间汇总用：人工采纳率 + 驳回原因分布。
+
+    返回 {total, accept, reject, accept_rate(百分数, 无反馈为 None), reason_dist}。
+    """
+    ensure_audit_tables()
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    try:
+        rows = conn.execute("SELECT decision, reason FROM audit_feedback").fetchall()
+    finally:
+        conn.close()
+    total = len(rows)
+    accept = sum(1 for d, _ in rows if d == DECISION_ACCEPT)
+    reject = sum(1 for d, _ in rows if d == DECISION_REJECT)
+    reason_dist: Dict[str, int] = {}
+    for d, reason in rows:
+        if d != DECISION_REJECT:
+            continue
+        key = str(reason or "").strip() or "（未填原因）"
+        reason_dist[key] = reason_dist.get(key, 0) + 1
+    accept_rate = round(accept * 100.0 / total, 1) if total else None
+    return {
+        "total": total, "accept": accept, "reject": reject,
+        "accept_rate": accept_rate,
+        "reason_dist": dict(sorted(reason_dist.items(), key=lambda kv: -kv[1])),
+    }
 
 
 def _row_to_report(r) -> Dict:

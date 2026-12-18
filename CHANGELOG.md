@@ -4,6 +4,18 @@
 
 ---
 
+## v44.58 — 现成能力接线四件：数据体检入口 + 月报关账/PDF/变更摘要入口 + F3 反馈闭环 + 微信草稿格式入口
+
+**发布日期：2026-12-18**
+
+- **① 导入前数据体检弹窗**：`analysis/data_health.py` 早已完成（体检分 / 逐项问题 / HTML 单页 + 单测），但 `gui_pyside6` 零引用、只能 CLI。新增 `dialogs/data_health_dialog.py`（选 Excel 体检、看体检分与逐项问题、导出 HTML 体检单、可一键体检当前文件），工具菜单加「导入前数据体检…」。
+- **② 月报关账 / 一键 PDF / 变更摘要入口**：`core.closing`（D4 关账状态机）+ `core.report_pdf`（D3 只读 PDF）+ `core.change_summary`（D2）+ `utils/change_summary_panel.py` 都在，但 v43.319 拆掉看板顶部面板后 `attach_change_summary` 全仓零调用。新增 `dialogs/change_summary_dialog.py` 独立弹窗（月份下拉 / 刷新摘要+三图 / 导出 PDF / 关账），分析菜单加「月报关账与变更摘要…」。
+- **③ F3 反馈闭环**：`audit_evidence` 新增 `audit_feedback` 表 + `write_feedback/get_feedback/get_latest_feedback/feedback_stats`；证据卡加「采纳此建议 / 驳回此建议」（驳回可填原因）；时间线追加 `kind=feedback` 事件、`feedback_available` 翻 True、底部显采纳/驳回计数；审核证据汇总弹窗去掉「F3 未上线」占位，改为真实显示反馈总数 / 人工采纳率 / 驳回原因分布。
+- **④ 微信草稿格式配置窗入口**：`dialogs/wechat_draft_config_dialog.py` 定义完整但零引用；工具菜单加「微信草稿格式…」。顺带修 3 个必崩 bug：对话框先 `_init_ui` 后 load 配置导致字段列表永远空；`DEFAULT_CONFIG` 带 lambda `format_func` 导致 `json.dump` 必失败（新增 `_json_safe_config` 剥离 callable）；`_copy_wechat_draft` 现在真的读配置（默认字段未改→原排版零变化；改过字段才按配置逐字段渲染）。
+- **验证**：`py_compile` + `pyflakes`（改动文件 0 issues）；新增 `test_audit_feedback` 7/7、`test_v4458_wiring` 6/6；`test_bcdf_linkage`（`feedback_available` 断言改 True）、`test_interaction_controller`、`test_dialog_chrome_phase3`、`test_design_tokens`、`test_ai_audit_entry_removed`、`test_stray_windows` 全绿。全量门禁 ①②④⑤ 绿；③全量 pytest 本轮热机触发预存原生 Qt 崩溃（`EXIT=3221225477`，点 `test_row_action_lane` 构造控件；单跑 9/9、与新增测试合跑 22/22 全过，与本次改动无关），如实记录待冷机复跑。
+
+---
+
 ## v44.57 — 修十字准星点格崩溃（CrosshairVHeader 无参 update() 遮蔽）
 
 **发布日期：2026-12-18**

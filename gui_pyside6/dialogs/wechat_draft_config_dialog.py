@@ -17,12 +17,11 @@ class WechatDraftConfigDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         dialog_chrome.apply(self, dialog_chrome.TIER_MEDIUM, "微信草稿格式", "配置推送给微信的字段与顺序")
-        self.current_config = None
-
-        self._init_ui()
-
+        # v44.58：先载入配置再建 UI —— 原先先 _init_ui() 后 load，字段列表永远是空的
         from gui_pyside6.utils.wechat_draft_config import load_wechat_draft_config
         self.current_config = load_wechat_draft_config()
+
+        self._init_ui()
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
@@ -196,8 +195,9 @@ class WechatDraftConfigDialog(QDialog):
         if message_box.confirm(self, "要恢复默认配置吗",
                                "你自己加的字段会被清掉，改过的字段名也一起还原。",
                                yes="恢复默认", no="先不恢复", danger=True):
+            import copy
             from gui_pyside6.utils.wechat_draft_config import DEFAULT_CONFIG
-            self.current_config = DEFAULT_CONFIG.copy()
+            self.current_config = copy.deepcopy(DEFAULT_CONFIG)
             self._load_current_items()
 
     def _save_config(self):

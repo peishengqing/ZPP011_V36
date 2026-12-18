@@ -14,6 +14,36 @@ AUTHOR = "裴盛清"
 # 版本列表：最新版本在索引 0
 VERSION_HISTORY = [
         {
+            "version": "v44.58",
+            "date": "2026-12-18",
+            "features": (
+                "补四个「核心/对话框早已写好、全仓零入口」的接线（全盘扫描产物，不动既有口径）：\n"
+                "① 导入前数据体检弹窗：analysis/data_health.py 早已完成（体检分/逐项问题/HTML 单页 + 单测），\n"
+                "   但 gui_pyside6 零引用、只能 CLI。新增 dialogs/data_health_dialog.py（选 Excel 体检、\n"
+                "   显示体检分与逐项问题、导出 HTML 体检单、可一键体检当前文件），工具菜单加「导入前数据体检…」。\n"
+                "② 月报关账 / 一键 PDF / 变更摘要入口：core.closing（D4 关账状态机）+ core.report_pdf（D3 只读\n"
+                "   PDF）+ core.change_summary（D2）+ utils/change_summary_panel.py 都在，但 v43.319 拆掉看板\n"
+                "   顶部面板后 attach_change_summary 全仓零调用。新增 dialogs/change_summary_dialog.py 独立\n"
+                "   弹窗（月份下拉 / 刷新摘要+三图 / 导出 PDF / 关账），分析菜单加「月报关账与变更摘要…」。\n"
+                "③ F3 反馈闭环：audit_evidence 新增 audit_feedback 表（audit_id/data_id/decision accept|reject/\n"
+                "   reason/user/created_at）+ write_feedback/get_feedback/get_latest_feedback/feedback_stats；\n"
+                "   证据卡加「采纳此建议 / 驳回此建议」（驳回可填原因）；时间线追加 kind=feedback 事件、\n"
+                "   feedback_available 翻 True、底部显采纳/驳回计数；审核证据汇总弹窗去掉「F3 未上线」占位，\n"
+                "   改为真实显示反馈总数 / 人工采纳率 / 驳回原因分布。\n"
+                "④ 微信草稿格式配置窗入口：dialogs/wechat_draft_config_dialog.py 定义完整但零引用；\n"
+                "   工具菜单加「微信草稿格式…」。顺带修 3 个必崩 bug：对话框先 _init_ui 后 load 配置导致字段\n"
+                "   列表永远空；DEFAULT_CONFIG 带 lambda format_func 导致 json.dump 必失败（新增\n"
+                "   _json_safe_config 剥离 callable）；_copy_wechat_draft 现在真的读配置（默认字段未改→原排版\n"
+                "   零变化；改过字段才按配置逐字段渲染）。\n"
+                "【验证】py_compile + pyflakes（改动文件 0 issues）；新增 test_audit_feedback 7/7、\n"
+                "test_v4458_wiring 6/6；test_bcdf_linkage（feedback_available 断言改 True）、\n"
+                "test_interaction_controller、test_dialog_chrome_phase3、test_design_tokens、\n"
+                "test_ai_audit_entry_removed、test_stray_windows 全绿。全量门禁 ①②④⑤ 绿；③全量\n"
+                "pytest 本轮热机触发预存原生 Qt 崩溃（EXIT=3221225477，点 test_row_action_lane 构造\n"
+                "控件；单跑 9/9、与新增测试合跑 22/22 全过，与本次改动无关），如实记录待冷机复跑。\n"
+            ),
+        },
+        {
             "version": "v44.57",
             "date": "2026-12-18",
             "features": (

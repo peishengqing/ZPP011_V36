@@ -62,6 +62,11 @@ class MenuBarComponent:
         time_trend_action.triggered.connect(self.mw._show_analysis_time_dialog)
         analysis_menu.addAction(time_trend_action)
 
+        # v44.58：月报关账 / 一键 PDF / 变更摘要（D2/D3/D4 独立入口，不占看板空间）
+        change_summary_action = QAction(get_icon("chart", 14), "月报关账与变更摘要…", self.mw)
+        change_summary_action.triggered.connect(self.mw._show_change_summary_dialog)
+        analysis_menu.addAction(change_summary_action)
+
         # 审核菜单
         audit_menu = menubar.addMenu("审核")
         # v44.40：取消「AI 审核」入口（裴哥 2026-12-12「直接把ai审核给他取消了」）。
@@ -112,6 +117,11 @@ class MenuBarComponent:
 
         # 工具菜单
         tools_menu = menubar.addMenu("工具")
+        # v44.58：导入前数据体检（analysis/data_health.py，只读）
+        health_data_action = QAction("导入前数据体检…", self.mw)
+        health_data_action.triggered.connect(self.mw._show_data_health)
+        tools_menu.addAction(health_data_action)
+
         import_action = QAction("模板导入向导", self.mw)
         import_action.triggered.connect(self.mw._show_import_wizard)
         tools_menu.addAction(import_action)
@@ -165,6 +175,11 @@ class MenuBarComponent:
 
         settings_action.triggered.connect(_open_settings)
         tools_menu.addAction(settings_action)
+
+        # v44.58：微信草稿格式配置窗（此前对话框零入口，右键「复制为微信草稿」的格式只能手改 JSON）
+        wechat_tpl_action = QAction("微信草稿格式…", self.mw)
+        wechat_tpl_action.triggered.connect(self.mw._show_wechat_draft_config)
+        tools_menu.addAction(wechat_tpl_action)
 
         # 历史菜单
         history_menu = menubar.addMenu("历史")
