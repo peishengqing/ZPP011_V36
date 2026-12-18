@@ -252,3 +252,103 @@ def _sort_key(filename: str) -> str:
     """文件排序键 = 结束日（取不到用文件名本身，保证稳定）。"""
     rng = parse_file_range(filename)
     return rng[1] if rng else "00000000" + os.path.basename(filename)
+
+
+# ---------------------------------------------------------------------------
+# 月度总览（v44.59）：某月全部物料 + 与上一业务月的环比
+# ---------------------------------------------------------------------------
+def overview_months(rows: List[Dict]) -> List[str]:
+    """归档里出现过的业务月（升序去重）。"""
+    return sorted({str(r.get("biz_month") or "") for r in (rows or [])
+                   if r.get("biz_month")})
+
+
+def monthly_overview(rows: List[Dict], month: str,
+                     factory: str = "") -> Dict:
+    """某业务月的物料偏差总览 + 与「上一业务月」的环比。
+
+    入参 rows 为 monthly_archive_store.load_archive() 的返回（全部月份）。
+    主键 = (factory, material_code)：不同工厂同一物料编码分开列，避免跨厂混算。
+    返回：
+      {month, prev_month, months, items, summary}
+      items 每项：{factory, material_code, material_name, peak_dev, period_dev,
+                   corrected, prev_peak, prev_period, delta_peak, trend}
+      trend ∈ {新增, 扩大, 收敛, 持平, 消失}
+      summary：{count, expanded, converged, new, flat, gone}
+    """
+    rows = [r for r in (rows or []) if not factory or r.get("factory") == factory]
+    months = overview_months(rows)
+    empty = {"month": month, "prev_month": None, "months": months, "items": [],
+             "summary": {"count": 0, "expanded": 0, "converged": 0,
+                         "new": 0, "flat": 0, "gone": 0}}
+    if month not in months:
+        return empty
+    idx = months.index(month)
+    prev_month = months[idx - 1] if idx > 0 else None
+
+    prev_map: Dict[tuple, Dict] = {}
+    if prev_month:
+        for r in rows:
+            if r.get("biz_month") == prev_month:
+                prev_map[(r.get("factory") or "", r.get("material_code") or "")] = r
+
+    items: List[Dict] = []
+    seen = set()
+    for r in rows:
+        if r.get("biz_month") != month:
+            continue
+        key = (r.get("factory") or "", r.get("material_code") or "")
+        if key in seen:
+            continue
+        seen.add(key)
+        pk = _to_float(r.get("peak_dev"))
+        pd_val = _to_float(r.get("period_dev"))
+        prev = prev_map.get(key)
+        if prev is None:
+            prev_pk = None
+            prev_pd = None
+            delta = None
+            trend = "新增"
+        else:
+            prev_pk = _to_float(prev.get("peak_dev"))
+            prev_pd = _to_float(prev.get("period_dev"))
+            delta = round(abs(pk) - abs(prev_pk), 4)
+            if abs(delta) < 1e-9:
+                trend = "持平"
+            elif delta > 0:
+                trend = "扩大"
+            else:
+                trend = "收敛"
+        items.append({
+            "factory": key[0], "material_code": key[1],
+            "material_name": r.get("material_name") or "",
+            "peak_dev": pk, "period_dev": pd_val,
+            "corrected": int(r.get("corrected") or 0),
+            "prev_peak": prev_pk, "prev_period": prev_pd,
+            "delta_peak": delta, "trend": trend,
+        })
+
+    # 上月有、本月没有的 → 消失
+    for key, prev in prev_map.items():
+        if key in seen:
+            continue
+        pk_prev = _to_float(prev.get("peak_dev"))
+        items.append({
+            "factory": key[0], "material_code": key[1],
+            "material_name": prev.get("material_name") or "",
+            "peak_dev": 0.0, "period_dev": 0.0, "corrected": 0,
+            "prev_peak": pk_prev, "prev_period": _to_float(prev.get("period_dev")),
+            "delta_peak": round(-abs(pk_prev), 4), "trend": "消失",
+        })
+
+    items.sort(key=lambda it: abs(it["peak_dev"]), reverse=True)
+    summary = {
+        "count": len(items),
+        "expanded": sum(1 for it in items if it["trend"] == "扩大"),
+        "converged": sum(1 for it in items if it["trend"] == "收敛"),
+        "new": sum(1 for it in items if it["trend"] == "新增"),
+        "flat": sum(1 for it in items if it["trend"] == "持平"),
+        "gone": sum(1 for it in items if it["trend"] == "消失"),
+    }
+    return {"month": month, "prev_month": prev_month, "months": months,
+            "items": items, "summary": summary}

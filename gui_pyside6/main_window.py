@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     # v43.165 半成品分类树
 )
 from PySide6.QtCore import (
-    Qt, QPoint, QTimer, QModelIndex, Signal,
+    Qt, QPoint, QTimer, QModelIndex, Signal, QItemSelectionModel,
 )
 from PySide6.QtGui import QFont, QFontMetrics, QShortcut, QKeySequence
 
@@ -459,6 +459,90 @@ class MainWindow(QMainWindow):
             )
         # Phase 6 (v43.271)：筛选解释器快捷键
         QShortcut(QKeySequence("Ctrl+Shift+E"), self).activated.connect(self._open_filter_explainer)
+        # v44.59：审核行级快捷键（仅主表聚焦时生效，不抢搜索框 / 输入框的按键）
+        for _key, _slot in (
+            ("Alt+J", lambda: self._keyboard_move_row(+1)),
+            ("Alt+K", lambda: self._keyboard_move_row(-1)),
+            ("Alt+R", self._keyboard_toggle_read),
+            ("Alt+Q", self._keyboard_toggle_quarantine),
+        ):
+            _sc = QShortcut(QKeySequence(_key), self.table_view)
+            _sc.setContext(Qt.WidgetWithChildrenShortcut)
+            _sc.activated.connect(_slot)
+
+    # ------------------------- 审核行级快捷键（v44.59） -------------------------
+    @staticmethod
+    def _selected_source_row_indices(table_view, proxy_model):
+        """当前选中单元格 → 源 DataFrame 行号列表（去重升序）。"""
+        try:
+            sm = table_view.selectionModel()
+            if sm is None or proxy_model is None:
+                return []
+            rows = set()
+            for ix in sm.selectedIndexes():
+                rows.add(proxy_model.mapToSource(ix).row())
+            return sorted(rows)
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _keyboard_move_row(self, step):
+        """Alt+J / Alt+K：在主表当前列上把当前行下移 / 上移一行。"""
+        tv = self.table_view
+        model = tv.model()
+        if model is None or model.rowCount() == 0:
+            return
+        cur = tv.currentIndex()
+        if cur.isValid():
+            row = max(0, min(model.rowCount() - 1, cur.row() + int(step)))
+            col = cur.column()
+        else:
+            row = 0 if step >= 0 else model.rowCount() - 1
+            col = 0
+        idx = model.index(row, col)
+        if not idx.isValid():
+            return
+        sm = tv.selectionModel()
+        if sm is not None:
+            sm.setCurrentIndex(idx, QItemSelectionModel.ClearAndSelect)
+        else:
+            tv.setCurrentIndex(idx)
+        tv.scrollTo(idx)
+
+    def _keyboard_toggle_read(self):
+        """Alt+R：当前选中行在「已读 / 未读」间切换（全已读→未读，否则→已读）。"""
+        if self.source_model is None or self.proxy_model is None:
+            return
+        rows = self._selected_source_row_indices(self.table_view, self.proxy_model)
+        if not rows:
+            return
+        df = self.source_model.getDataFrame()
+        if df is None or df.empty:
+            return
+        if '_read' in df.columns:
+            vals = pd.to_numeric(df.iloc[rows]['_read'], errors='coerce').fillna(0)
+            target = 0 if bool((vals == 1).all()) else 1
+        else:
+            target = 1
+        self.audit_controller.batch_mark_read(
+            rows, self.source_model, target, self.statusBar().showMessage)
+
+    def _keyboard_toggle_quarantine(self):
+        """Alt+Q：当前选中行在「移入隔离区 / 取消隔离」间切换。"""
+        if self.source_model is None or self.proxy_model is None:
+            return
+        rows = self._selected_source_row_indices(self.table_view, self.proxy_model)
+        df = self.view_model.df
+        if not rows or df is None or df.empty:
+            return
+        flag = True
+        try:
+            valid = [r for r in rows if r < len(df)]
+            if '_quarantined' in df.columns and valid:
+                vals = pd.to_numeric(df.iloc[valid]['_quarantined'], errors='coerce').fillna(0)
+                flag = not bool((vals == 1).all())
+        except Exception:  # noqa: BLE001
+            flag = True
+        self._set_quarantine(rows, flag)
 
     def _open_filter_preset_manager(self):
         """打开筛选预设管理对话框"""
@@ -1550,6 +1634,14 @@ class MainWindow(QMainWindow):
 
         # 分析完成后静默扫描「隔离区失效」：仅当有新增失效记录时弹窗/亮角标
         self._scan_expired_quarantine_after_analysis()
+
+        # v44.59：分析完成后后台自动回填跨月归档（文件没变走增量，秒回；
+        # 只有源文件就在数据目录下才跑 —— 回填本来就只扫那个目录）
+        try:
+            from gui_pyside6.utils.monthly_auto_backfill import kick_auto_backfill
+            kick_auto_backfill(self, getattr(self, "current_input_file", None))
+        except Exception as _e:
+            _log_swallow(_e, level="debug")  # P2（后台回填失败不影响主流程）
 
     # ------------------------------------------------------------------ #
     # 顶部面板（概览 / 进度）显隐控制
@@ -3681,6 +3773,9 @@ class MainWindow(QMainWindow):
             self._alt_panel_shown = True
 
     def closeEvent(self, event):
+        # v44.59：关窗标记——延迟的监控加载回调（QTimer.singleShot）与定时器
+        # 之后再触发时直接放弃，不再把 AnalysisWorker 拉起来。
+        self._is_closing = True
         # 保存列宽配置
         self._save_column_widths()
         if self.analysis_controller.worker and self.analysis_controller.worker.isRunning():
@@ -3689,6 +3784,15 @@ class MainWindow(QMainWindow):
             self.audit_controller.cancel_ai_audit()
         if hasattr(self, "alert_monitor") and self.alert_monitor.isRunning():
             self.alert_monitor.stop()
+        # v44.59：关窗停掉文件夹监控 2s 定时器——否则关窗前还在扫真实数据目录，
+        # 已排队的延迟加载回调也可能在关窗后把分析线程拉起来。
+        try:
+            _mt = getattr(getattr(self, "file_monitor_controller", None),
+                          "_monitor_timer", None)
+            if _mt is not None and _mt.isRunning():
+                _mt.stop()
+        except Exception as _e:
+            _log_swallow(_e, level="debug")  # P2（关窗清理失败不影响关闭）
         if self._cache_worker:
             if self._cache_worker.isRunning():
                 # v43.198：quit() 对正在执行 run() 的 QThread 是空操作，先置取消
@@ -3703,7 +3807,8 @@ class MainWindow(QMainWindow):
         # v42.26: 补齐完整报告 / PPT 生成 / 文件读取三个后台线程的收尾。
         # 此前关窗时它们若仍在跑，主窗口先析构、线程回调再触发，可能崩溃。
         # 一律只 quit + wait(3000)，超时就放行，不用 terminate 强杀（同 v42.23 口径）。
-        for _attr in ("_full_report_worker", "_ppt_worker", "_file_worker"):
+        for _attr in ("_full_report_worker", "_ppt_worker", "_file_worker",
+                      "_monthly_backfill_worker"):
             _w = getattr(self, _attr, None)
             if _w is None:
                 continue
@@ -3900,6 +4005,36 @@ class MainWindow(QMainWindow):
         except Exception:  # noqa: BLE001
             dark = None
         TrendDialog(owner=self, dark=dark).exec()
+
+    def _show_monthly_overview(self):
+        """v44.59：跨月偏差月度总览（全部物料 + 环比上月）。"""
+        from gui_pyside6.dialogs.monthly_overview_dialog import MonthlyOverviewDialog
+        MonthlyOverviewDialog(parent=self, main_window=self).exec()
+
+    def _show_audit_activity(self):
+        """v44.59：审核操作记录 / 审核进度（只读 audit.db 三表）。"""
+        from gui_pyside6.dialogs.audit_activity_dialog import AuditActivityDialog
+        AuditActivityDialog(self).exec()
+
+    def _export_word_report(self):
+        """v44.59：导出 Word 报告（.docx，零新依赖，与 D3 PDF 同源）。"""
+        df = self.view_model.df
+        if df is None or len(df) == 0:
+            QMessageBox.warning(self, "提示", "无数据，请先进行分析")
+            return
+        ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "导出 Word 报告", f"ZPP011_偏差分析报告_{ts}.docx",
+            "Word 文档 (*.docx)")
+        if not path:
+            return
+        try:
+            from core.report_docx import build_docx
+            saved = build_docx(df, save_path=path)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.critical(self, "导出失败", f"生成 Word 报告出错：\n{e}")
+            return
+        QMessageBox.information(self, "已导出", f"Word 报告已保存到：\n{saved}")
 
     def _show_export_template(self):
         """导出列模板编辑器（v43.372）：勾选导出列/排序/合计行，只影响「导出当前表格」。"""

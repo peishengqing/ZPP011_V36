@@ -14,6 +14,44 @@ AUTHOR = "裴盛清"
 # 版本列表：最新版本在索引 0
 VERSION_HISTORY = [
         {
+            "version": "v44.59",
+            "date": "2026-12-18",
+            "features": (
+                "数据深挖六件（全盘扫描第二组）：\n"
+                "① 跨月偏差月度总览（新 dialogs/monthly_overview_dialog.py）：从 monthly_archive.db 按\n"
+                "   业务月看全部物料排行（本月峰值/期末、上月峰值、环比变化）+ 趋势标签（新增/扩大/收敛/\n"
+                "   持平/消失），双击行可跳该物料趋势；核心纯函数 core.monthly_archive.monthly_overview /\n"
+                "   overview_months（主键 factory+material_code 分厂列，不混算）。分析菜单加「跨月偏差总览」，\n"
+                "   趋势看板顶栏也加「月度总览」按钮；趋势看板 TrendDialog 支持 initial_material 带码进入。\n"
+                "② 月度归档增量回填 + 分析后自动回填：store 新增 archive_file_state 表记每个源文件\n"
+                "   (mtime_ns,size)；builder.backfill 文件集与指纹都没变且归档有行时 unchanged=True 直接跳过\n"
+                "   （force=True 强制全量），回填后写指纹。新增 utils/monthly_auto_backfill.py：分析完成后\n"
+                "   后台 QThread 自动 backfill（增量秒回；有变化才 log info；关窗 closeEvent 协作取消）。\n"
+                "③ 审核操作记录/审核进度（新 core/audit_activity.py + dialogs/audit_activity_dialog.py）：\n"
+                "   只读聚合 audit.db 的 read_status / quarantine_records / deviation_history 三表时间 → 倒序\n"
+                "   活动流（已读/未读/隔离/放回/变更）+ 进度计数（已读/未读/隔离中/已放回/变更笔数），可按\n"
+                "   类型/关键字过滤并导出 CSV；审核菜单加「审核操作记录」。\n"
+                "④ 审核行级快捷键（仅主表聚焦时生效，QShortcut WidgetWithChildrenShortcut）：Alt+J / Alt+K\n"
+                "   上/下移当前行、Alt+R 切换选中行已读/未读（全已读→未读，否则→已读）、Alt+Q 切换选中行\n"
+                "   移入/取消隔离。\n"
+                "⑤ 物料画像联动：底部加「查看跨月趋势」（带物料码打开 TrendDialog）与「查看最近一笔时间线」\n"
+                "   （取该物料最近一条 data_id 开偏差时间线；无记录时置灰）。\n"
+                "⑥ Word 报告导出（新 core/report_docx.py，零新依赖：zipfile + WordprocessingML）：\n"
+                "   与 D3 一键 PDF 同源 —— 摘要（report_pdf._summary_lines：未完结/变更/评分卡）+ Top15 异常\n"
+                "   表；文件菜单加「导出 Word 报告（.docx）…」，可传 internal=False 隐藏物料编码、month 过滤。\n"
+                "⑦ 测试稳定：定位全量 pytest 热机原生崩溃的泄漏源 —— MainWindow.__init__ 会把监控 2s 定时器\n"
+                "   指向真实数据目录，测试只 patch MainWindow 薄壳拦不住控制器的定时器/延迟 singleShot →\n"
+                "   5 秒后 _auto_load_from_monitor → _start_analysis 拉起 AnalysisWorker 泄漏 QThread。\n"
+                "   修：tests/conftest.py 加 autouse fixture 禁真实目录监控自动加载（test_file_monitor_controller\n"
+                "   放行，它自己用 tmp 目录）；product 侧 closeEvent 停监控定时器 + 置 _is_closing，\n"
+                "   _scan_monitor_dir/_monitor_try_load/_auto_load_from_monitor 见到 _is_closing 直接放弃。\n"
+                "【验证】py_compile + pyflakes 0 issues；新增 test_monthly_overview 5/5、test_audit_activity 4/4、\n"
+                "test_report_docx 3/3、test_v4459_wiring 6/6；全量 pytest 1116 passed / 2 skipped / 2 xfailed /\n"
+                "4 xpassed（修复泄漏后 0 原生崩溃）；test_dialog_chrome_phase3、test_design_tokens、\n"
+                "test_ai_audit_entry_removed 全绿；全量门禁 5/5 EXIT=0。\n"
+            ),
+        },
+        {
             "version": "v44.58",
             "date": "2026-12-18",
             "features": (

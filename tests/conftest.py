@@ -163,3 +163,28 @@ def temp_db():
     yield db_path
     if os.path.exists(db_path):
         os.remove(db_path)
+
+
+@pytest.fixture(autouse=True)
+def _disable_real_folder_monitor(request, monkeypatch):
+    """v44.59：测试里禁掉「文件夹监控自动加载」的真实目录副作用。
+
+    MainWindow.__init__ 会 _seed_monitor_baseline() + _toggle_folder_monitor(True)，
+    启动 FileMonitorController 的 2s QTimer 并指向真实数据目录
+    (E:\\ZPP011导出文件原数据)。很多测试只 patch 了 MainWindow 的薄壳方法，挡不住
+    控制器里的定时器与延迟 singleShot —— 定时器在测试结束后仍可能扫目录、5 秒后
+    _auto_load_from_monitor → _start_analysis() 拉起 AnalysisWorker 泄漏 QThread，
+    最终全量 pytest 在随后的任意测试里原生崩溃（EXIT=3221225477/139）。
+    真正测试监控行为的 test_file_monitor_controller.py 自己把目录指向 tmp，放行。
+    """
+    if "test_file_monitor_controller" in str(getattr(request.node, "fspath", "")):
+        return
+    try:
+        from gui_pyside6.controllers.file_monitor_controller import FileMonitorController
+    except Exception:  # noqa: BLE001
+        return
+    monkeypatch.setattr(FileMonitorController, "_toggle_folder_monitor",
+                        lambda self, checked: None)
+    monkeypatch.setattr(FileMonitorController, "_auto_load_from_monitor",
+                        lambda self, fp: None)
+

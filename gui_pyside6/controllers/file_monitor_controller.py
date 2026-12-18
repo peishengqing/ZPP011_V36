@@ -193,6 +193,9 @@ class FileMonitorController:
         """扫描监控目录，发现新文件后延迟加载。"""
         if not self._monitor_enabled:
             return
+        # v44.59：窗口正在关闭 / 已关闭 → 不再扫目录、不再排队加载
+        if getattr(self.mw, "_is_closing", False):
+            return
         d = self._monitor_dir
         if not os.path.isdir(d):
             return
@@ -255,6 +258,10 @@ class FileMonitorController:
         if not self._monitor_enabled:
             self._monitor_pending.discard(key)
             return
+        # v44.59：窗口已关闭（延迟 singleShot 回调仍可能触发）→ 放弃，不拉起分析线程
+        if getattr(self.mw, "_is_closing", False):
+            self._monitor_pending.discard(key)
+            return
         if self._monitor_file_busy(fp):
             if attempt < self._monitor_busy_retry:
                 QTimer.singleShot(self._monitor_busy_interval,
@@ -276,6 +283,8 @@ class FileMonitorController:
 
     def _auto_load_from_monitor(self, fp):
         """监控到新文件：写入当前输入文件并触发分析加载（复用主流程）。"""
+        if getattr(self.mw, "_is_closing", False):
+            return
         fp = os.path.normpath(fp)
         # 若分析/缓存/导出等重型操作正在进行，稍后重试（避免并发 do_analysis_v2 卡死 UI）
         if self.mw._heavy_busy or (self.mw.analysis_controller.worker and self.mw.analysis_controller.worker.isRunning()):

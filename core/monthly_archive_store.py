@@ -39,6 +39,11 @@ CREATE TABLE IF NOT EXISTS monthly_deviation_archive (
 );
 CREATE INDEX IF NOT EXISTS idx_ma_material ON monthly_deviation_archive(material_code);
 CREATE INDEX IF NOT EXISTS idx_ma_month    ON monthly_deviation_archive(biz_month);
+CREATE TABLE IF NOT EXISTS archive_file_state (
+    file      TEXT PRIMARY KEY,
+    mtime_ns  INTEGER NOT NULL DEFAULT 0,
+    size      INTEGER NOT NULL DEFAULT 0
+);
 """
 
 
@@ -174,3 +179,23 @@ def archive_stats() -> Dict:
     r = cur.fetchone()
     return {"rows": r[0] or 0, "months": r[1] or 0, "corrected": r[2] or 0,
             "first_month": r[3] or "", "last_month": r[4] or ""}
+
+
+def load_file_states() -> Dict[str, tuple]:
+    """上次回填时每个源文件的 (mtime_ns, size) —— 增量跳过用（v44.59）。"""
+    conn = _get_conn()
+    try:
+        return {r[0]: (int(r[1]), int(r[2])) for r in conn.execute(
+            "SELECT file, mtime_ns, size FROM archive_file_state")}
+    except sqlite3.Error:
+        return {}
+
+
+def save_file_states(states: Dict[str, tuple]) -> None:
+    """记录本次回填时所有候选源文件的 (mtime_ns, size)（整表替换）。"""
+    conn = _get_conn()
+    conn.execute("DELETE FROM archive_file_state")
+    conn.executemany(
+        "INSERT OR REPLACE INTO archive_file_state (file, mtime_ns, size) VALUES (?,?,?)",
+        [(str(k), int(v[0]), int(v[1])) for k, v in (states or {}).items()])
+    conn.commit()

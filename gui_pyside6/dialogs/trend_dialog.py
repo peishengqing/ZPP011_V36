@@ -90,7 +90,7 @@ class _BackfillWorker(QThread):
 class TrendDialog(QDialog):
     """跨月偏差趋势看板。"""
 
-    def __init__(self, owner=None, dark=None):
+    def __init__(self, owner=None, dark=None, initial_material=None):
         self._web_ok = False
         self._web_err = ""
         self._WebEngineView = None
@@ -110,9 +110,12 @@ class TrendDialog(QDialog):
         self._tmp_html = None
         self._alive = True
         self._materials = []
+        self._initial_material = str(initial_material or "").strip()
         self._build_ui()
         self._reload_factories()
         self._reload_materials()
+        if self._initial_material:
+            self._select_material(self._initial_material)
 
     @staticmethod
     def _guess_dark():
@@ -143,6 +146,11 @@ class TrendDialog(QDialog):
         top.addWidget(self.period_chk)
 
         top.addStretch()
+        # v44.59：月度总览（全部物料 + 环比上月）
+        self.overview_btn = QPushButton("月度总览")
+        self.overview_btn.setToolTip("某月全部物料排行 + 环比上月（新增/扩大/收敛/消失）")
+        self.overview_btn.clicked.connect(self._on_overview)
+        top.addWidget(self.overview_btn)
         self.backfill_btn = QPushButton("回填归档")
         self.backfill_btn.setToolTip("扫源 Excel 全量重建跨月归档表（首次约 1~2 分钟）")
         self.backfill_btn.clicked.connect(self._on_backfill)
@@ -225,6 +233,33 @@ class TrendDialog(QDialog):
         # 无选中时自动选第一个（峰值最高的），让看板一打开就有图
         if self.mat_list.count() > 0 and self.mat_list.currentRow() < 0:
             self.mat_list.setCurrentRow(0)
+
+    def _select_material(self, code):
+        """v44.59：按物料编码选中列表项（从物料画像等入口带码进来）。"""
+        code = str(code or "").strip()
+        if not code:
+            return False
+        for i in range(self.mat_list.count()):
+            it = self.mat_list.item(i)
+            m = it.data(Qt.UserRole)
+            if m and str(m.get("material_code", "")) == code:
+                self.mat_list.setCurrentRow(i)
+                return True
+        # 当前工厂筛掉了该物料 → 清掉搜索词再找一次
+        if self.search.text().strip():
+            self.search.setText("")
+            for i in range(self.mat_list.count()):
+                it = self.mat_list.item(i)
+                m = it.data(Qt.UserRole)
+                if m and str(m.get("material_code", "")) == code:
+                    self.mat_list.setCurrentRow(i)
+                    return True
+        return False
+
+    def _on_overview(self):
+        """v44.59：月度总览弹窗（全部物料 + 环比上月）。"""
+        from gui_pyside6.dialogs.monthly_overview_dialog import MonthlyOverviewDialog
+        MonthlyOverviewDialog(parent=self, main_window=self.owner).exec()
 
     def _current_material(self):
         it = self.mat_list.currentItem()

@@ -17,7 +17,8 @@ import sqlite3
 from collections import Counter
 
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QGroupBox, QFrame, QScrollArea, QWidget,
+    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QGroupBox, QFrame, QScrollArea,
+    QWidget, QPushButton,
 )
 
 _DB_PATH = os.path.join(os.path.expanduser("~"), ".zpp011_audit", "audit.db")
@@ -67,10 +68,14 @@ class MaterialProfileDialog(QDialog):
         super().__init__(parent)
         self._code = normalize_text(code)   # v43.184 修：兼容 numpy.int64/float，勿直接 .strip()
         self._name = normalize_text(name)
+        # v44.59：有主窗口引用就能从这里跳「跨月趋势 / 偏差时间线」
+        self._mw = parent if parent is not None and hasattr(parent, "view_model") else None
+        self._latest_data_id = ""
         dialog_chrome.apply(self, dialog_chrome.TIER_LARGE, "物料画像", ("%s %s" % (self._name, self._code)).strip())
         self._status_text = ""
         self._build_ui()
         self._load()
+        self._add_link_buttons()
         # v43.348：专题看板统一外壳（标题栏 + 状态条 + 亮暗主题跟随），滚动卡片本身不动。
         self._shell = dialog_shell_bridge.install_dialog_shell(
             self, self._host, self.windowTitle(), self._status_text)
@@ -148,6 +153,12 @@ class MaterialProfileDialog(QDialog):
         q_rows = [r for r in q if _mat_of(r[0]) == self._code]
         rs_rows = [r for r in rs if _mat_of(r[0]) == self._code]
 
+        # v44.59：最近一笔 data_id（时间线入口用）
+        _cand = [(str(r[5] or ''), str(r[0] or '')) for r in dh_rows]
+        _cand += [(str(r[2] or ''), str(r[0] or '')) for r in rs_rows]
+        _cand = [c for c in _cand if c[1]]
+        self._latest_data_id = max(_cand)[1] if _cand else ""
+
         # 基本信息（厂仅从 deviation_history 派生）
         plants = sorted({_plant_of(r[0]) for r in dh_rows if _plant_of(r[0])})
         plant_txt = "、".join(plants) if plants else "（仅出现在已读/隔离表，无厂信息）"
@@ -212,3 +223,36 @@ class MaterialProfileDialog(QDialog):
             self._kv(box, "标已读总次数", len(rs_rows))
         else:
             self._empty("read_status：该物料无标已读记录。")
+
+    # ---------- 联动入口（v44.59） ----------
+    def _add_link_buttons(self):
+        """底部联动按钮：跨月趋势 / 最近一笔偏差时间线（需要主窗口引用）。"""
+        if self._mw is None:
+            return
+        row = QHBoxLayout()
+        btn_trend = QPushButton("查看跨月趋势")
+        btn_trend.clicked.connect(self._open_trend)
+        row.addWidget(btn_trend)
+        self._btn_timeline = QPushButton("查看最近一笔时间线")
+        self._btn_timeline.clicked.connect(self._open_timeline)
+        self._btn_timeline.setEnabled(bool(self._latest_data_id))
+        row.addWidget(self._btn_timeline)
+        row.addStretch(1)
+        self._lay.addLayout(row)
+
+    def _open_trend(self):
+        try:
+            from gui_pyside6.dialogs.trend_dialog import TrendDialog
+            TrendDialog(owner=self._mw, initial_material=self._code).exec()
+        except Exception as e:  # noqa: BLE001
+            message_box.error(self, "打开跨月趋势失败", "趋势看板没能打开。", exc=e)
+
+    def _open_timeline(self):
+        did = self._latest_data_id
+        if not did:
+            return
+        try:
+            from gui_pyside6.dialogs.deviation_timeline_dialog import DeviationTimelineDialog
+            DeviationTimelineDialog(did, parent=self).exec()
+        except Exception as e:  # noqa: BLE001
+            message_box.error(self, "打开偏差时间线失败", "时间线弹窗没能打开。", exc=e)

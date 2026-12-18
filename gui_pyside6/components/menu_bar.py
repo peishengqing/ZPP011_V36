@@ -37,6 +37,11 @@ class MenuBarComponent:
         tpl_action.triggered.connect(self.mw._show_export_template)
         file_menu.addAction(tpl_action)
 
+        # v44.59：导出 Word 报告（.docx，零新依赖，与 D3 PDF 同源）
+        word_action = QAction("导出 Word 报告（.docx）…", self.mw)
+        word_action.triggered.connect(self.mw._export_word_report)
+        file_menu.addAction(word_action)
+
         file_menu.addSeparator()
         exit_action = QAction("退出", self.mw)
         exit_action.triggered.connect(self.mw.close)
@@ -56,6 +61,11 @@ class MenuBarComponent:
         trend_action = QAction(get_icon("chart", 14), "跨月偏差趋势看板", self.mw)
         trend_action.triggered.connect(self.mw._show_trend_dashboard)
         analysis_menu.addAction(trend_action)
+
+        # v44.59：跨月偏差月度总览（全部物料 + 环比上月）
+        overview_action = QAction(get_icon("chart", 14), "跨月偏差总览", self.mw)
+        overview_action.triggered.connect(self.mw._show_monthly_overview)
+        analysis_menu.addAction(overview_action)
 
         # v44.39：分析耗时趋势 —— 每次分析快慢 + 与数据量的关系（读 analysis_runs.json）
         time_trend_action = QAction(get_icon("chart", 14), "分析耗时趋势", self.mw)
@@ -114,6 +124,11 @@ class MenuBarComponent:
         attrib_action = QAction(get_icon("clipboard", 14), "归因建议清单（F2）", self.mw)
         attrib_action.triggered.connect(self.mw._show_attribution_list)
         audit_menu.addAction(attrib_action)
+
+        # v44.59：审核操作记录 / 审核进度（只读 audit.db 三表）
+        activity_action = QAction(get_icon("clipboard", 14), "审核操作记录", self.mw)
+        activity_action.triggered.connect(self.mw._show_audit_activity)
+        audit_menu.addAction(activity_action)
 
         # 工具菜单
         tools_menu = menubar.addMenu("工具")

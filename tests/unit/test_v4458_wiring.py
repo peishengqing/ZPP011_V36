@@ -38,6 +38,12 @@ def win(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(AlertMonitor, "start", lambda self: None)
     monkeypatch.setattr(mwmod.MainWindow, "_seed_monitor_baseline", lambda self: None)
     monkeypatch.setattr(mwmod.MainWindow, "_scan_monitor_dir", lambda self, *a, **k: None)
+    # 真正在跑的是 FileMonitorController 的 2s QTimer —— 不掐它就会扫真实数据目录
+    # (E:\ZPP011导出文件原数据) 并在 5s 后拉起 AnalysisWorker（leaked QThread → 全量崩溃）。
+    from gui_pyside6.controllers.file_monitor_controller import FileMonitorController
+    monkeypatch.setattr(FileMonitorController, "_toggle_folder_monitor",
+                        lambda self, checked: None)
+    monkeypatch.setattr(FileMonitorController, "_scan_monitor_dir", lambda self: None)
 
     w = mwmod.MainWindow()
     for attr in ("_monitor_timer", "_countdown_timer"):
