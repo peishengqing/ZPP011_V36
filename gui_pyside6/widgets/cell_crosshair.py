@@ -12,9 +12,9 @@
 - 驱动接 ``view.cellCurrentChanged`` → 更新 (row, col) 目标并刷两表头。
 ``enable_row_numbers`` 是所有看板行号栏的唯一真源，装上即全看板生效。
 """
-from PySide6.QtCore import Qt, QObject, QEvent, QTimer
+from PySide6.QtCore import Qt, QObject, QEvent, QTimer, QModelIndex, QPersistentModelIndex
 from PySide6.QtGui import QPainter, QColor, QPen
-from PySide6.QtWidgets import QHeaderView
+from PySide6.QtWidgets import QHeaderView, QWidget
 
 from utils.theme_manager import Thm
 
@@ -31,6 +31,19 @@ class CrosshairVHeader(QHeaderView):
         # Qt6 的 QHeaderView 是 QAbstractScrollArea，vertical 方向恒用 QHeaderView(orientation)
         super().__init__(Qt.Vertical, parent)
         self._xh_row = -1
+
+    # PySide6 6.6.3 坑（v44.57）：本构建里 QHeaderView 子类的 QWidget.update() 无参重载被
+    # QAbstractItemView.update(QModelIndex) 遮蔽，self.update() 直接抛
+    # "CrosshairVHeader.update() takes exactly one argument (0 given)"。与 SortBadgeHeader
+    # （v43.328）/ RowCheckHeader 同一处理：无参 → QWidget.update(self)。
+    def update(self, *args):
+        if not args:
+            QWidget.update(self)
+            return
+        if isinstance(args[0], (QModelIndex, QPersistentModelIndex)):
+            super().update(*args)
+            return
+        QWidget.update(self, *args)
 
     def set_crosshair_row(self, row):
         if row != self._xh_row:

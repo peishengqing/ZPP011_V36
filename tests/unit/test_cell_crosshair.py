@@ -98,3 +98,17 @@ def test_set_crosshair_section_only_repaints_on_change(qapp):
     hh.set_crosshair_section(2)      # 同值不触发 update（防每格全量重画）
     hh.set_crosshair_section(-1)
     assert hh._xh_col == -1
+
+
+def test_crosshair_vheader_noarg_update_does_not_throw(qapp):
+    """v44.57 回归：CrosshairVHeader 的无参 update() 不得触发 v43.328 同款遮蔽崩。
+
+    现有准星走 selectionModel().currentChanged 信号槽，槽内 throw 会被 PySide 吞掉、
+    断言照过（所以旧测试没抓到实机崩溃）。这里**直接**调 vh.update() / set_crosshair_row()
+    以暴露异常——修复前这两行必抛 "CrosshairVHeader.update() takes exactly one
+    argument (0 given)"，修复后（补 update(*args) override）正常。"""
+    view = _make_view(qapp)
+    vh = enable_row_numbers(view)
+    vh.update()                 # 直调无参 update()：修复前抛 TypeError
+    vh.set_crosshair_row(3)     # 内部 self.update() 直调：修复前抛
+    assert vh._xh_row == 3

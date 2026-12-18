@@ -14,6 +14,28 @@ AUTHOR = "裴盛清"
 # 版本列表：最新版本在索引 0
 VERSION_HISTORY = [
         {
+            "version": "v44.57",
+            "date": "2026-12-18",
+            "features": (
+                "修 v44.56 单元格十字准星上线后漏网的崩溃：启用准星后一选格即\n"
+                "「程序发生未捕获的异常：CrosshairVHeader.update() takes exactly one\n"
+                "argument (0 given)」。根因是本 PySide6 构建里 QHeaderView 子类的\n"
+                "QWidget.update() 无参重载被 QAbstractItemView.update(QModelIndex) 遮蔽，\n"
+                "无参 self.update() 直接抛 TypeError——v43.328 已在 SortBadgeHeader、\n"
+                "RowCheckHeader 各自 override 修好，唯独这次新增的 CrosshairVHeader 漏了。\n"
+                "现给 CrosshairVHeader 补同款 update(*args) override（无参→QWidget.update(self)、\n"
+                "带 QModelIndex→交父类、其余→QWidget 重载），行为与另两个表头一致，零新增逻辑。\n"
+                "【为何旧单测没抓到】test_cell_crosshair 的准星走 selectionModel().currentChanged\n"
+                "信号槽，槽内 throw 会被 PySide 吞掉、断言照过，故新增\n"
+                "test_crosshair_vheader_noarg_update_does_not_throw 直接调 vh.update()/\n"
+                "set_crosshair_row() 暴露异常（修复前必红）。回归 test_cell_crosshair 6/6。\n"
+                "【验证】offscreen 探针直调无参 update()：修复前抛、修复后 OK；test_cell_crosshair\n"
+                "6/6；冷机全量门禁 5/5 EXIT=0（③全量 pytest 本轮过）。热机重跑 ③ 偶发预存原生\n"
+                "flake（_pytest/main.py:384 teardown、EXIT=3221225477，offscreen-Qt worker vs GC，\n"
+                "与本次改动无关）；①②④⑤ 两轮全绿。\n"
+            ),
+        },
+        {
             "version": "v44.56",
             "date": "2026-12-18",
             "features": (

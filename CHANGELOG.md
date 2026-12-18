@@ -4,6 +4,18 @@
 
 ---
 
+## v44.57 — 修十字准星点格崩溃（CrosshairVHeader 无参 update() 遮蔽）
+
+**发布日期：2026-12-18**
+
+- **① 现象**：v44.56 单元格十字准星上线后，启用准星一选格即报「程序发生未捕获的异常：`CrosshairVHeader.update() takes exactly one argument (0 given)`」。
+- **② 根因**：本 PySide6 构建里 `QHeaderView` 子类的 `QWidget.update()` 无参重载被 `QAbstractItemView.update(QModelIndex)` 遮蔽，无参 `self.update()` 直接抛 `TypeError`。v43.328 已在 `SortBadgeHeader`、`RowCheckHeader` 各自 `override` 修好，唯独 v44.56 新增的 `CrosshairVHeader` 漏了。
+- **③ 修复**：给 `CrosshairVHeader` 补同款 `update(*args)` override（无参→`QWidget.update(self)`、带 `QModelIndex`→交父类、其余→`QWidget` 重载），行为与另两个表头一致，零新增逻辑。
+- **为何旧单测没抓到**：`test_cell_crosshair` 的准星走 `selectionModel().currentChanged` 信号槽，槽内 throw 会被 PySide 吞掉、断言照过；故新增 `test_crosshair_vheader_noarg_update_does_not_throw` **直接**调 `vh.update()` / `set_crosshair_row()` 暴露异常（修复前必红）。回归 `test_cell_crosshair` 6/6。
+- **验证**：offscreen 探针直调无参 `update()` 修复前抛、修复后 OK；`test_cell_crosshair` 6/6；**冷机全量门禁 5/5 绿（`EXIT=0`）**；热机重跑 ③ 偶发预存原生 flake（`_pytest/main.py:384` teardown、`EXIT=3221225477`，offscreen-Qt worker vs GC，与本次改动无关），①②④⑤ 两轮全绿。
+
+---
+
 ## v44.56 — 单元格十字准星（表头 + 行号高亮）
 
 **发布日期：2026-12-18**
