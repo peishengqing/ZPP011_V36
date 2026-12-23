@@ -12,6 +12,24 @@ from utils.theme_manager import Thm
 from gui_pyside6.themes.tokens import FONT_UI
 
 
+def _count_visible_rows(src_rows, source_model, proxy_model) -> int:
+    """集合里有多少源行在代理（筛选/排序）下仍可见。
+
+    逐源行 mapFromSource：被过滤掉的行返回无效索引。O(|src_rows|)，
+    远小于旧实现的 O(代理行数)。
+    """
+    if not src_rows:
+        return 0
+    n = 0
+    for sr in src_rows:
+        try:
+            if proxy_model.mapFromSource(source_model.index(int(sr), 0)).isValid():
+                n += 1
+        except Exception:  # noqa: BLE001 — 单行映射失败不应让整块统计归零
+            continue
+    return n
+
+
 class UISettingsController(QObject):
     """UI 状态更新控制器"""
 
@@ -43,18 +61,16 @@ class UISettingsController(QObject):
         alert = getattr(sm, "_alert_rows", set())
         sub = getattr(sm, "_substitute_rows", set())
         unused = getattr(sm, "_unused_rows", set())
-        n_alert = n_sub = n_unused = 0
 
-        rows = pm.rowCount()
-        if rows:
-            for r in range(rows):
-                sr = pm.mapToSource(pm.index(r, 0)).row()
-                if sr in alert:
-                    n_alert += 1
-                if sr in sub:
-                    n_sub += 1
-                if sr in unused:
-                    n_unused += 1
+        # v44.60：旧实现逐可见行 pm.mapToSource(pm.index(r,0)) 全表扫一遍
+        # （「全部」下 15602 行 × 每行一次 QModelIndex 创建+映射，一次 150~300ms），
+        # 且它挂在 dataChanged/layoutChanged/dataRefreshed/modelReset 四个信号上——
+        # 标已读 / 切厂 / 筛选每动一下就整表重算，是「点表格/切厂卡一下」的主因。
+        # 反过来按「集合里的源行 → 问代理它可见吗」遍历，代价O(|集合|)而非O(可见行数)：
+        # 预警/替代料集合通常只有几十~几百行。
+        n_alert = _count_visible_rows(alert, sm, pm)
+        n_sub = _count_visible_rows(sub, sm, pm)
+        n_unused = _count_visible_rows(unused, sm, pm)
 
         lbl.setText(
             "🔴 偏差预警 %d 条    🔵 替代料 %d 条    ⚪ 未投料 %d 条"

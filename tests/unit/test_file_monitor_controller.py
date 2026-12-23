@@ -24,8 +24,14 @@ sys.path.insert(0, ROOT)
 from PySide6.QtCore import QObject  # noqa: E402
 
 from gui_pyside6.controllers.file_monitor_controller import (  # noqa: E402
+    _AUTO_LOAD_BUSY_MAX_RETRY,
     FileMonitorController,
 )
+
+
+class _FakeAnalysisController:
+    """监控自动加载读 analysis_controller.worker 判断「分析是否在跑」。"""
+    worker = None
 
 
 class _FakeMW(QObject):
@@ -35,6 +41,7 @@ class _FakeMW(QObject):
         super().__init__()
         self.current_input_file = None
         self._heavy_busy = False
+        self.analysis_controller = _FakeAnalysisController()
         self.logs = []
 
     def log(self, msg, level="info"):
@@ -241,3 +248,79 @@ def test_refresh_monitor_dir_picks_up_config(ctrl, tmp_path, monkeypatch):
     ctrl.refresh_monitor_dir()
     assert ctrl._monitor_dir == str(new_dir)
     assert ctrl._monitor_last_size == {}
+
+
+# ═══════════ v44.60：busy 重试去重 + 重试上限 ═══════════
+# 2026-12-23 日志实锤：启动后同一文件被完整分析两次（09:17:01 / 09:17:35）——
+# busy 重试链从不检查「等待期间文件是否已被别的路径加载」，也不封顶，
+# 分析一结束就又触发一遍全量分析。
+
+
+def test_busy_retry_gives_up_when_file_already_loaded(ctrl, tmp_path):
+    """核心回归：等待期间该文件版本已被别的路径加载 → 立即放弃，不二次分析。"""
+    fp = _write_excel_like(tmp_path / "e.xlsx")
+    key = _key(fp)
+    ctrl.mark_file_loaded(fp)              # 启动恢复/手动选择已登记该版本
+    ctrl.mw.current_input_file = fp        # 且已是当前输入文件
+    ctrl.mw._heavy_busy = True             # 模拟分析进行中
+    ctrl._monitor_pending.add(key)
+    started = []
+    ctrl.mw._start_analysis = lambda: started.append(True)
+
+    ctrl._auto_load_from_monitor(fp, key)  # 进入 busy 重试链
+
+    assert key not in ctrl._monitor_pending   # 立即放弃，不再排队
+    assert started == []                      # 没有再触发一次全量分析
+    assert not any("自动加载" in m for _lvl, m in ctrl.mw.logs)
+
+
+def test_busy_retry_caps_and_gives_up(ctrl, tmp_path):
+    """重试有上限：连续 N 次仍在忙 → 放弃本次并提示，不再无限重试。"""
+    fp = _write_excel_like(tmp_path / "f.xlsx")
+    key = _key(fp)
+    ctrl.mw._heavy_busy = True             # 长报告导出一直占着
+    ctrl._monitor_pending.add(key)
+    started = []
+    ctrl.mw._start_analysis = lambda: started.append(True)
+
+    n = _AUTO_LOAD_BUSY_MAX_RETRY
+    for attempt in range(n):               # 0..n-1：每次都应继续等
+        ctrl._auto_load_from_monitor(fp, key, attempt)
+        assert key in ctrl._monitor_pending, f"attempt {attempt} 不应提前放弃"
+    ctrl._auto_load_from_monitor(fp, key, n)   # 第 n 次：放弃
+    assert key not in ctrl._monitor_pending
+    assert started == []
+    assert any("等待超时" in m for _lvl, m in ctrl.mw.logs)
+
+
+def test_auto_load_proceeds_when_idle(ctrl, tmp_path):
+    """正常路径不回归：空闲时新文件照常自动加载并触发分析。"""
+    fp = _write_excel_like(tmp_path / "g.xlsx")
+    key = _key(fp)
+    ctrl.mw._heavy_busy = False
+    started = []
+    ctrl.mw._start_analysis = lambda: started.append(True)
+
+    ctrl._auto_load_from_monitor(fp, key)
+
+    assert ctrl.mw.current_input_file == os.path.normpath(fp)
+    assert started == [True]
+    assert any("自动加载" in m for _lvl, m in ctrl.mw.logs)
+
+
+def test_auto_load_skips_reexport_only_if_same_version(ctrl, tmp_path):
+    """重新导出（指纹变化）不受去重影响：当前输入文件路径相同但版本不同 → 照常加载。"""
+    fp = _write_excel_like(tmp_path / "h.xlsx", size=100)
+    old_key = _key(fp)
+    ctrl.mark_file_loaded(fp)              # 旧版本已登记
+    ctrl.mw.current_input_file = fp        # 当前输入文件就是它
+    _write_excel_like(tmp_path / "h.xlsx", size=200)   # 重新导出：指纹变化
+    os.utime(fp, (time.time() + 10, time.time() + 10))
+    new_key = _key(fp)
+    assert new_key != old_key
+    started = []
+    ctrl.mw._start_analysis = lambda: started.append(True)
+
+    ctrl._auto_load_from_monitor(fp, new_key)
+
+    assert started == [True]               # 新版本仍自动加载

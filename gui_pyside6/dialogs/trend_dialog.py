@@ -152,7 +152,7 @@ class TrendDialog(QDialog):
         self.overview_btn.clicked.connect(self._on_overview)
         top.addWidget(self.overview_btn)
         self.backfill_btn = QPushButton("回填归档")
-        self.backfill_btn.setToolTip("扫源 Excel 全量重建跨月归档表（首次约 1~2 分钟）")
+        self.backfill_btn.setToolTip("扫源 Excel 重建跨月归档表（只重读有变化的文件；首次约 1~2 分钟）")
         self.backfill_btn.clicked.connect(self._on_backfill)
         top.addWidget(self.backfill_btn)
         self.export_btn = QPushButton("导出 HTML")
@@ -334,11 +334,18 @@ class TrendDialog(QDialog):
     def _on_backfill_done(self, stat):
         if getattr(self, "_prog", None):
             self._prog.close()
-        QMessageBox.information(
-            self, "回填完成",
-            f"扫描 {stat['scanned']} 个文件，解析 {stat['parsed']}，"
-            f"跳过 {stat['skipped_files']}，写入 {stat['rows']} 行归档。\n"
-            f"耗时 {stat['seconds']} 秒。")
+        if stat.get("unchanged"):
+            QMessageBox.information(
+                self, "回填完成",
+                f"扫描 {stat['scanned']} 个文件，文件均未变化，归档已是最新。\n"
+                f"耗时 {stat['seconds']} 秒。")
+        else:
+            _tag = "增量" if stat.get("incremental") else "全量"
+            QMessageBox.information(
+                self, "回填完成",
+                f"（{_tag}）扫描 {stat['scanned']} 个文件，新读 {stat['parsed']}，"
+                f"跳过 {stat['skipped_files']}，写入 {stat['rows']} 行归档。\n"
+                f"耗时 {stat['seconds']} 秒。")
         self._reload_factories()
         self._reload_materials()
 

@@ -87,8 +87,13 @@ def test_record_run_caps_history_length(runs_file, monkeypatch):
 
 
 def test_set_cache_elapsed_backfills_only_that_run(runs_file):
-    a = history.record_run(1.0, rows=10, path=runs_file)
-    b = history.record_run(2.0, rows=20, path=runs_file)
+    # v44.60：record_run 的 id = time.time()，Windows 下该时钟分辨率约 15.6ms，
+    # 两条连续记录可能落到同一 tick 生成相同 id（本测试在 2026-12-23 全量
+    # pytest 里实撞一次：id 碰撞后 got[a["id"]] 与 got[b["id"]] 指向同一条，
+    # 「只回填这一条」的断言必然失败）。用显式 now= 错开时间戳，测试才确定。
+    a = history.record_run(1.0, rows=10, path=runs_file, now=1_700_000_000.0)
+    b = history.record_run(2.0, rows=20, path=runs_file, now=1_700_000_001.0)
+    assert a["id"] != b["id"], "两条记录的 id 必须不同"
     assert history.set_cache_elapsed(a["id"], 30.0, path=runs_file) is True
     got = {r["id"]: r for r in history.load_runs(runs_file)}
     assert got[a["id"]]["cache_elapsed"] == 30.0

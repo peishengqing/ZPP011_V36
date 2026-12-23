@@ -24,6 +24,14 @@ logger = logging.getLogger(__name__)
 #: 跨会话「已加载」记忆最多保留的指纹数（按文件 mtime 取最近 N 个）
 _MONITOR_STATE_MAX = 50
 
+#: v44.60：监控自动加载遇「分析进行中」时的最多重试次数（×3s）。
+#: 旧实现无限重试，且从不检查等待期间文件是否已被别的路径加载 ——
+#: 2026-12-23 日志实锤：启动恢复上次导入在 09:17:01 开始分析同一文件，
+#: 监控的 3 秒重试一直等到 09:17:35 分析结束，又触发了一次完整分析
+#: （15602 行白跑一遍）。现在重试前先看「当前已加载的就是这个文件版本」，
+#: 是的话直接放弃；重试 10 次（30 秒）仍在忙也放弃，等下一轮扫描重来。
+_AUTO_LOAD_BUSY_MAX_RETRY = 10
+
 
 class FileMonitorController:
     """文件监控控制器（文件夹监控、自动加载、占用检测）"""
@@ -277,19 +285,35 @@ class FileMonitorController:
         self._save_monitor_state()  # 跨会话记忆：重启后同一文件不再重复自动加载
         self._monitor_current_key = key
         self._monitor_auto_loading = True
-        self._auto_load_from_monitor(fp)
+        self._auto_load_from_monitor(fp, key)
 
     # ═══════════════ 自动加载 ═══════════════
 
-    def _auto_load_from_monitor(self, fp):
-        """监控到新文件：写入当前输入文件并触发分析加载（复用主流程）。"""
+    def _auto_load_from_monitor(self, fp, key=None, attempt=0):
+        """监控到新文件：写入当前输入文件并触发分析加载（复用主流程）。
+
+        v44.60：key/attempt 由 busy 重试链传递；每次重试前先确认这个文件版本
+        还没被别的路径加载（启动恢复上次导入 / 手动选择 / 上一轮自动加载），
+        已加载就放弃 —— 否则分析一结束又把同一文件完整分析第二遍。
+        """
         if getattr(self.mw, "_is_closing", False):
             return
         fp = os.path.normpath(fp)
+        if key is None:
+            key = self._fingerprint_of(fp)
+        if key is not None and self._is_current_loaded(fp, key):
+            self._monitor_pending.discard(key)
+            logger.debug("监控自动加载放弃：%s 已是当前加载的文件版本", os.path.basename(fp))
+            return
         # 若分析/缓存/导出等重型操作正在进行，稍后重试（避免并发 do_analysis_v2 卡死 UI）
         if self.mw._heavy_busy or (self.mw.analysis_controller.worker and self.mw.analysis_controller.worker.isRunning()):
-            # 延迟 3 秒再试一次，期间仍视为监控自动加载
-            QTimer.singleShot(3000, lambda: self._auto_load_from_monitor(fp))
+            if attempt < _AUTO_LOAD_BUSY_MAX_RETRY:
+                QTimer.singleShot(self._monitor_busy_interval,
+                                  lambda: self._auto_load_from_monitor(fp, key, attempt + 1))
+                return
+            # 重试耗尽（长报告导出等）：放弃本次，等下一轮扫描重新触发
+            self._monitor_pending.discard(key)
+            self.mw.log(f"⚠️ 监控自动加载等待超时，稍后扫描会重试：{os.path.basename(fp)}", "warning")
             return
         self.mw.current_input_file = fp
         if hasattr(self.mw, "input_file_edit") and self.mw.input_file_edit:
@@ -298,3 +322,23 @@ class FileMonitorController:
         self.mw.log(f"📥 监控到新文件，自动加载：{os.path.basename(fp)}", "info")
         self._monitor_auto_loading = True
         self.mw._start_analysis()
+
+    def _fingerprint_of(self, fp):
+        """取文件当前指纹 (path, mtime, size)；读不到返回 None。"""
+        try:
+            st = os.stat(fp)
+        except OSError:
+            return None
+        return (os.path.normpath(fp), int(st.st_mtime), st.st_size)
+
+    def _is_current_loaded(self, fp, key):
+        """fp 是不是「程序当前正用着 / 已加载」的那个文件版本。
+
+        判据：当前输入文件路径相同，且该版本指纹已登记进 _monitor_loaded
+        （_start_analysis 开头会 mark_file_loaded；文件被重新导出会换指纹，
+        换了就不算同一版本，监控照常自动重载）。
+        """
+        cur = getattr(self.mw, "current_input_file", None)
+        if not cur or os.path.normpath(str(cur)) != fp:
+            return False
+        return key in self._monitor_loaded

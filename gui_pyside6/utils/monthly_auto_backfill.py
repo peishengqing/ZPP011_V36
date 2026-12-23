@@ -17,6 +17,9 @@ class AutoBackfillWorker(QThread):
     def __init__(self):
         super().__init__()
         self._cancel = False
+        # v44.60：回填动辄上百个文件、一分多钟，跑最低优先级，不跟主界面抢 CPU
+        # （否则用户点表格/滚动能明显感到一卡一卡的「未响应」）。
+        self.setPriority(QThread.LowestPriority)
 
     def request_cancel(self):
         """协作式取消：回填在下一个文件边界检查并中止（关窗收尾用）。"""
@@ -79,8 +82,9 @@ def kick_auto_backfill(mw, source_file=None):
     def _on_done(stat):
         try:
             if not stat.get("unchanged") and int(stat.get("rows") or 0) > 0:
-                _log("跨月归档已自动更新：%s 个文件 → %s 行（%ss）"
-                     % (stat.get("scanned", 0), stat.get("rows", 0),
+                _tag = "增量" if stat.get("incremental") else "全量"
+                _log("跨月归档已自动更新（%s，新读 %s 个文件）→ %s 行（%ss）"
+                     % (_tag, stat.get("parsed", 0), stat.get("rows", 0),
                         stat.get("seconds", 0)), "info")
         except Exception:  # noqa: BLE001
             pass

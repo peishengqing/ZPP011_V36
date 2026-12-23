@@ -255,6 +255,8 @@ class MainWindow(QMainWindow):
         # 状态栏常驻「已读计数」：自动 N / 手动 M（每批数据清零，见 _on_file_loaded）
         self._auto_read_count = 0
         self._manual_read_count = 0
+        # v44.60：标记统计合并重算定时器（懒创建，见 _schedule_mark_stats）
+        self._mark_stats_timer = None
         self._read_counter_label = QLabel("已读：自动 0 / 手动 0")
         self._read_counter_label.setObjectName("readCounterLabel")
         self._read_counter_label.setToolTip("本次数据中自动已读 / 手动标记已读的累计条数")
@@ -2247,10 +2249,10 @@ class MainWindow(QMainWindow):
 """
         return self.file_monitor_controller._monitor_try_load(fp, key, attempt)
 
-    def _auto_load_from_monitor(self, fp):
+    def _auto_load_from_monitor(self, fp, key=None, attempt=0):
         """薄壳：监控自动加载（ARC-003 第十刀切出到 FileMonitorController）。
 """
-        return self.file_monitor_controller._auto_load_from_monitor(fp)
+        return self.file_monitor_controller._auto_load_from_monitor(fp, key, attempt)
 
 
     # -----------------------------------------------------------
@@ -2403,15 +2405,15 @@ class MainWindow(QMainWindow):
         self.source_model.dataChanged.connect(self._refresh_unread_popup)
         self.source_model.dataRefreshed.connect(self._refresh_unread_popup)
         self.proxy_model.layoutChanged.connect(self._update_summary)
-        self.proxy_model.layoutChanged.connect(self._update_mark_stats)
+        self.proxy_model.layoutChanged.connect(self._schedule_mark_stats)
         # 筛选变化 → 刷新底部「筛选 N 行」（满足当前筛选条件的可见行数）
         self.proxy_model.layoutChanged.connect(self._update_filtered_count)
         # 筛选后 0 条（典型：只看未读 + 未读被清光）→ 主表空态提示原因
         self.proxy_model.layoutChanged.connect(self._update_main_empty_hint)
         # self.proxy_model.layoutChanged.connect(self._refresh_stats_cards)  # stats_cards 已删除
-        self.source_model.dataChanged.connect(self._update_mark_stats)
-        self.source_model.dataRefreshed.connect(self._update_mark_stats)
-        self.source_model.modelReset.connect(self._update_mark_stats)
+        self.source_model.dataChanged.connect(self._schedule_mark_stats)
+        self.source_model.dataRefreshed.connect(self._schedule_mark_stats)
+        self.source_model.modelReset.connect(self._schedule_mark_stats)
         # 三态排序：禁用 Qt 自动排序，改用列头点击（sectionClicked）自行管理 升/降/取消
         self.table_view.setSortingEnabled(False)
         # 关键修复：setSortingEnabled(False) 会把表头 sectionsClickable 一并关成 False，
@@ -3172,6 +3174,23 @@ class MainWindow(QMainWindow):
 
     def _update_mark_stats(self):
         self.ui_settings_controller.update_mark_stats()
+
+    def _schedule_mark_stats(self):
+        """v44.60：合并同一事件循环轮内的「标记统计」重算请求。
+
+        setDataFrame 会连发 modelReset + dataRefreshed + layoutChanged，
+        批量标记已读逐行发 dataChanged —— 旧实现每个信号都立即重算一遍
+        （每遍全表逐行 mapToSource）。singleShot(0) 让一轮事件循环只重算一次。
+        """
+        try:
+            if self._mark_stats_timer is None:
+                self._mark_stats_timer = QTimer(self)
+                self._mark_stats_timer.setSingleShot(True)
+                self._mark_stats_timer.setInterval(0)
+                self._mark_stats_timer.timeout.connect(self._update_mark_stats)
+            self._mark_stats_timer.start()
+        except RuntimeError as _e:
+            _log_swallow(_e, level="debug")  # P2（关窗后残余信号，无害）
 
     def _update_filtered_count(self):
         """筛选（列头取值/侧栏）变化后刷新底部「筛选 N 行」。

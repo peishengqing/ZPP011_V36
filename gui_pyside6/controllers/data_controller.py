@@ -296,10 +296,10 @@ class DataController:
                 self.mw.proxy_model.setDynamicSortFilter(False)  # 同上，关闭重过滤风暴
                 self.mw.proxy_model.setSourceModel(self.mw.source_model)
                 self.mw.table_view.setModel(self.mw.proxy_model)
-                self.mw.proxy_model.layoutChanged.connect(self.mw._update_mark_stats)
-                self.mw.source_model.dataChanged.connect(self.mw._update_mark_stats)
-                self.mw.source_model.dataRefreshed.connect(self.mw._update_mark_stats)
-                self.mw.source_model.modelReset.connect(self.mw._update_mark_stats)
+                self.mw.proxy_model.layoutChanged.connect(self.mw._schedule_mark_stats)
+                self.mw.source_model.dataChanged.connect(self.mw._schedule_mark_stats)
+                self.mw.source_model.dataRefreshed.connect(self.mw._schedule_mark_stats)
+                self.mw.source_model.modelReset.connect(self.mw._schedule_mark_stats)
             try:
                 self.mw.source_model.setDataFrame(processed_df)
             except Exception:

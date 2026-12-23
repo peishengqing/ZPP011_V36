@@ -44,6 +44,16 @@ CREATE TABLE IF NOT EXISTS archive_file_state (
     mtime_ns  INTEGER NOT NULL DEFAULT 0,
     size      INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS archive_file_rows (
+    file           TEXT NOT NULL,
+    factory        TEXT NOT NULL,
+    material_code  TEXT NOT NULL,
+    biz_month      TEXT NOT NULL,
+    material_name  TEXT,
+    dev_sum        REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (file, factory, material_code, biz_month)
+);
+CREATE INDEX IF NOT EXISTS idx_afr_combo ON archive_file_rows(material_code, biz_month);
 """
 
 
@@ -87,6 +97,17 @@ def _get_conn():
 def _init_db(conn):
     """建表 + 索引（幂等）。"""
     conn.executescript(_DDL)
+    conn.commit()
+
+
+def clear_archive() -> None:
+    """清空归档聚合表（v44.60：回填重建前调用）。
+
+    归档表是 archive_file_rows 的纯派生物，INSERT OR REPLACE 不会删掉
+    「已无明细支撑」的旧行（源文件被删/移走时），重建前整体清空更稳。
+    """
+    conn = _get_conn()
+    conn.execute("DELETE FROM monthly_deviation_archive")
     conn.commit()
 
 
@@ -199,3 +220,76 @@ def save_file_states(states: Dict[str, tuple]) -> None:
         "INSERT OR REPLACE INTO archive_file_state (file, mtime_ns, size) VALUES (?,?,?)",
         [(str(k), int(v[0]), int(v[1])) for k, v in (states or {}).items()])
     conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# v44.60：文件级组合明细（单文件增量回填的地基）
+# ---------------------------------------------------------------------------
+# 旧版回填把 137 个 Excel 全部 parse 一遍再聚合，每天早上首次启动要花
+# 140+ 秒（数据目录每天多一个当天导出，整目录指纹必然不等 → 每天全量）。
+# 现在把每个文件按 (工厂, 物料, 业务月) 的偏差合计存进 archive_file_rows：
+# 回填只需 parse 新增/变化的文件，聚合改从库里重建（毫秒级），不再重读旧文件。
+
+def replace_file_rows(file: str, rows: List[Dict]) -> int:
+    """整文件替换其组合级行（先删后插，单事务，幂等）。返回写入行数。
+
+    rows 每元素：{factory, material_code, biz_month, material_name, deviation}
+    （deviation 为该文件内该组合的偏差合计，由调用方算好）。
+    """
+    if not rows:
+        return 0
+    conn = _get_conn()
+    data = [
+        (str(file), str(r.get("factory", "")), str(r.get("material_code", "")),
+         str(r.get("biz_month", "")), r.get("material_name") or "",
+         float(r.get("deviation", 0.0)))
+        for r in rows
+    ]
+    conn.execute("DELETE FROM archive_file_rows WHERE file = ?", (str(file),))
+    conn.executemany(
+        "INSERT OR REPLACE INTO archive_file_rows "
+        "(file, factory, material_code, biz_month, material_name, dev_sum) "
+        "VALUES (?,?,?,?,?,?)",
+        data,
+    )
+    conn.commit()
+    return len(data)
+
+
+def drop_file_rows(files: List[str]) -> int:
+    """删除指定文件的所有组合行（源文件被删/移走时清理）。"""
+    if not files:
+        return 0
+    conn = _get_conn()
+    cur = conn.executemany(
+        "DELETE FROM archive_file_rows WHERE file = ?",
+        [(str(f),) for f in files])
+    conn.commit()
+    return cur.rowcount or 0
+
+
+def load_file_rows() -> Dict[str, List[Dict]]:
+    """全表读回 {file: 组合行列表}（聚合重建用，替代重读 Excel）。
+
+    返回结构与 read_file_snapshot 的 rows 对齐（deviation 即 dev_sum），
+    直接喂给 aggregate_file_snapshots 的快照格式即可。
+    """
+    conn = _get_conn()
+    out: Dict[str, List[Dict]] = {}
+    for f, factory, code, month, name, dev in conn.execute(
+            "SELECT file, factory, material_code, biz_month, material_name, dev_sum "
+            "FROM archive_file_rows"):
+        out.setdefault(f, []).append({
+            "factory": factory, "material_code": code, "biz_month": month,
+            "material_name": name, "deviation": dev,
+        })
+    return out
+
+
+def count_file_rows() -> int:
+    """文件级明细总行数（0 = 老库或首次回填，还没有明细，只能全量 parse）。"""
+    conn = _get_conn()
+    try:
+        return int(conn.execute("SELECT COUNT(*) FROM archive_file_rows").fetchone()[0] or 0)
+    except sqlite3.Error:
+        return 0
