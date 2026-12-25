@@ -516,6 +516,13 @@ class QuarantineDialog(QDialog):
             return {}
         sub = main_df[['data_id'] + avail].copy()
         sub['data_id'] = sub['data_id'].apply(self._norm_id)
+        # 2026-12-25：data_id 由 工厂|订单日期|流程订单|物料编码 拼成（build_data_id），
+        # 同厂同单同物料多条组件行会重号——跨月汇总期（2 万+ 行）下不再唯一，
+        # to_dict('index') 遇重号直接 ValueError 把隔离区弹窗整条 __init__ 炸掉
+        # （裴哥 12-25 实测：打开隔离区报 "DataFrame index must be unique for orient='index'"）。
+        # 反查的就是物料编码/物料名称/车间（物料编码=data_id 第 4 段），重号的行这几列
+        # 同源一致，去重取首条语义不变、不再崩。
+        sub = sub.drop_duplicates(subset=['data_id'], keep='first')
         return sub.set_index('data_id').to_dict('index')
 
     def set_data(self, df):

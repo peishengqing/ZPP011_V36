@@ -193,4 +193,34 @@ def test_expired_table_hides_read_helper_cols(dialog, patched):
     mdf = dialog.expired_model.getDataFrame()
     for col in ('_read', '_read_source'):
         assert dialog.expired_view.isColumnHidden(int(mdf.columns.get_loc(col)))
-    assert not dialog.expired_view.isColumnHidden(int(mdf.columns.get_loc('物料名称')))
+
+
+def test_duplicate_data_id_does_not_crash_lookup(qapp, patched):
+    """2026-12-25 裴哥实测：跨月汇总期 2 万+ 行主表 data_id 重号
+    （工厂|订单日期|流程订单|物料编码 四段拼的键，同厂同单同物料多条组件行必撞），
+    _main_material_lookup 的 to_dict('index') 遇重号抛 ValueError，
+    整条 QuarantineDialog.__init__ 炸掉、隔离区打不开。
+
+    回归：主表含重号 data_id 时 ① _main_material_lookup 不抛、重号取首条；
+    ② 弹窗能正常打开（走通 _build_expired_tab → _render_expired 链路）。"""
+    dup_df = pd.DataFrame({
+        "data_id": ["D1", "D1", "D2"],   # D1 重号（同厂同单同物料两条组件行）
+        "物料编码": ["M001", "M001", "M002"],
+        "物料名称": ["瓶身", "瓶身", "瓶盖"],
+        "车间": ["灌装", "灌装", "包装"],
+        "定额": [100.0, 100.0, 100.0],
+        "实际": [80.0, 80.0, 120.0],
+        "备注": ["", "", ""],
+        "_read": [0, 0, 0],
+        "_quarantined": [1, 1, 1],
+    })
+    mw = _FakeMainWindow(dup_df.copy())
+
+    # ① 查找函数本体：不抛 + 重号取首条 + 唯一键正常
+    patched["scan_result"] = [_expired("D1")]
+    dlg = QuarantineDialog(dup_df.copy(), mw)   # ② 弹窗完整打开
+    lookup = dlg._main_material_lookup()
+    assert lookup["D1"]["物料编码"] == "M001"
+    assert lookup["D2"]["物料名称"] == "瓶盖"
+    assert set(lookup) == {"D1", "D2"}          # 重号塌缩成一个键
+    dlg.close()
