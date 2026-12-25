@@ -110,6 +110,37 @@ def _select_rows(dlg, row_idxs):
         selm.select(model.index(i, 0), flag)
 
 
+def test_product_cols_before_material_code(qapp):
+    """v44.51：主表含「产品物料号码/描述」时，两列出现在物料编码前面、取值正确；
+    主表不含这两列时自动跳过，既有 8 列不受影响。"""
+    df = pd.DataFrame({
+        '流程订单': ['PO-001', 'PO-001'],
+        '产品物料号码': ['P-100', 'P-100'],
+        '产品物料描述': ['达利园', '达利园'],
+        '产量': [1200.0, 800.0],
+        '物料编码': ['MAT-A', 'MAT-B'],
+        '物料名称': ['面粉', '糖'],
+        '数量-定额': [100.0, 50.0],
+        '数量-实际': [100.0, 0.0],
+    })
+    dlg = FullOrderDialog('PO-001', 'MAT-A', df, parent=None)
+    tbl = _table(dlg)
+    labels = [tbl.horizontalHeaderItem(j).text() for j in range(tbl.columnCount())]
+    assert labels.index('产品物料号码') == 0
+    assert labels.index('产品物料描述') == 1
+    assert labels.index('产量') == 2
+    assert labels.index('物料编码') == 3
+    assert tbl.item(0, 0).text() == 'P-100'
+    assert tbl.item(0, 1).text() == '达利园'
+    assert tbl.item(0, 2).text() == '1200'
+    # 无产品物料列 → 自动跳过，列序回到原样
+    dlg2 = FullOrderDialog('PO-001', 'MAT-A', _make_df(), parent=None)
+    labels2 = [_table(dlg2).horizontalHeaderItem(j).text()
+               for j in range(_table(dlg2).columnCount())]
+    assert '产品物料号码' not in labels2
+    assert labels2[0] == '物料编码'
+
+
 def test_extract_triple(qapp):
     """三元组提取：工厂中文名归一化 + 编码/名称候选兜底。"""
     dlg = FullOrderDialog('PO-001', 'MAT-A', _make_df(), parent=None)

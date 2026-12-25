@@ -31,6 +31,12 @@ from gui_pyside6.widgets.toast import toast
 # v44.20：新增「订单类型」列（主表既有列名，source_guard 起即核心列；取值为
 # ZPFX/ZPxx 等，翻箱守恒只认 ZPFX）。同订单内理论同一值，行上如实展示。
 _DISPLAY_COLS = [
+    # v44.51（裴哥 2026-12-25）：新增「产品物料号码/描述」两列，放在物料编码前面。
+    # 候选列名与 data_frame_model 的 _product_code_cols 既有口径一致；主表缺列时
+    # _pick 取不到 → 该列自动跳过，不影响既有 8 列。
+    ("产品物料号码", ("产品物料号码", "产品物料号", "产品编码", "成品编码")),
+    ("产品物料描述", ("产品物料描述", "产品物料名称")),
+    ("产量", ("产量",)),
     ("物料编码", ("物料编码", "物料号", "组件物料号", "code")),
     ("物料名称", ("物料名称", "物料描述", "物料")),
     ("订单类型", ("订单类型",)),
@@ -199,7 +205,7 @@ class FullOrderDialog(QDialog):
                 txt = _fmt(r.get(picked[label]))
                 item = QTableWidgetItem(txt)
                 item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter
-                                       if label in ("物料名称", "订单类型", "偏差原因")
+                                       if label in ("产品物料描述", "物料名称", "订单类型", "偏差原因")
                                        else Qt.AlignRight | Qt.AlignVCenter)
                 if is_hit:
                     item.setBackground(hit_bg)
